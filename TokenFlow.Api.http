@@ -1,0 +1,6 @@
+@TokenFlow.Api_HostAddress = http://localhost:5009
+
+GET {{TokenFlow.Api_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
