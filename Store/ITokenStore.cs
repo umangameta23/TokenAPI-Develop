@@ -1,0 +1,14 @@
+using TokenFlow.Api.Contracts;
+
+namespace TokenFlow.Api.Store;
+
+public interface ITokenStore
+{
+  Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default);
+  Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default);
+  Task<QueueRecord?> GetQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct = default);
+  Task<TokenDto> CreateTokenAsync(QueueRecord queue, CreateTokenRequest req, CancellationToken ct = default);
+  Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default);
+  Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default);
+  Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default);
+}
