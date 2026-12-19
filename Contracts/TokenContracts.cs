@@ -1,0 +1,108 @@
+namespace TokenFlow.Api.Contracts;
+
+public enum BusinessMode { QueueOnly, OrderQueue }
+public enum PlanCode { Free, Basic, Pro }
+public enum SubscriptionStatus { Active, PastDue, Suspended }
+
+public sealed record FormFieldSchema(
+    string Key,
+    string Label,
+    string Type, // "text" | "textarea" | "select" | "number"
+    bool Required = false,
+    string[]? Options = null
+);
+
+public sealed record TokenItemInput(
+    string? SkuCode,
+    string ItemName,
+    int Quantity,
+    long UnitPriceMinor,
+    string? Notes = null
+);
+
+public sealed record CreateTokenRequest(
+    Guid TenantId,
+    Guid? StationId,
+    string? CustomerName,
+    string? CustomerPhoneE164,
+    Dictionary<string, object?>? Metadata,
+    IReadOnlyList<TokenItemInput>? Items
+);
+
+public sealed record UpdateTokenStatusRequest(
+    string Status, // "WAITING" | "CALLED" | "SERVING" | "DONE" | "CANCELLED"
+    Guid? StationId
+);
+
+public sealed record TokenDto(
+    Guid Id,
+    Guid TenantId,
+    Guid QueueId,
+    Guid? StationId,
+    string TokenCode,
+    string Status,
+    string? CustomerName,
+    string? CustomerPhoneE164,
+    Dictionary<string, object?> Metadata,
+    IReadOnlyList<TokenItemInput> Items,
+    long SubtotalMinor,
+    long TotalMinor,
+    DateOnly ServiceDate,
+    DateTimeOffset CreatedAt
+);
+
+public sealed record SubscriptionDto(
+    Guid TenantId,
+    PlanCode Plan,
+    SubscriptionStatus Status,
+    int MaxHistoryDays,
+    bool CanExportReports,
+    bool WhatsAppEnabled,
+    DateTimeOffset? ExpiresAt
+);
+
+public sealed record EnrollTenantRequest(
+    string Name,
+    BusinessMode Mode,
+    string? DefaultQueueName,
+    string? Prefix,
+    PlanCode Plan = PlanCode.Free,
+    bool WhatsAppAddon = false
+);
+
+public sealed record EnrollTenantResponse(
+    Guid TenantId,
+    Guid DefaultQueueId,
+    string Name,
+    BusinessMode Mode,
+    SubscriptionDto Subscription
+);
+
+public sealed record WrapUpRequest(DateOnly? ServiceDate, bool SaveToHistory = true);
+
+public sealed record DailyWrapUpDto(
+    Guid TenantId,
+    DateOnly ServiceDate,
+    int TotalTokens,
+    int CompletedTokens,
+    int CancelledTokens,
+    long TotalAmountMinor,
+    bool IsArchivedForTenant,
+    DateTimeOffset WrappedAt
+);
+
+public sealed record WrapUpResponse(
+    DailyWrapUpDto WrapUp,
+    bool ArchivedForTenant,
+    string? UpgradePrompt
+);
+
+public static class PlanCatalog
+{
+    public static (int MaxHistoryDays, bool CanExport, bool WhatsApp) For(PlanCode plan) => plan switch
+    {
+        PlanCode.Pro   => (365, true,  true),
+        PlanCode.Basic => (30,  true,  false),
+        _              => (1,   false, false)
+    };
+}

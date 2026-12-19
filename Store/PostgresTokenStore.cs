@@ -1,0 +1,192 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using TokenFlow.Api.Contracts;
+using TokenFlow.Api.Data;
+
+namespace TokenFlow.Api.Store;
+
+public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
+{
+  public async Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default)
+  {
+    var tenantId = Guid.NewGuid();
+    var queueId = Guid.NewGuid();
+    var policy = PlanCatalog.For(req.Plan);
+    var modeStr = req.Mode == BusinessMode.OrderQueue ? "order_queue" : "queue_only";
+
+    db.Tenants.Add(new TenantEntity
+    {
+      Id = tenantId,
+      Name = req.Name.Trim(),
+      BusinessMode = modeStr,
+      CurrencyCode = "INR",
+      CreatedAt = DateTimeOffset.UtcNow
+    });
+
+    // Commit parent tenant first so queues_tenant_id_fkey always passes
+    await db.SaveChangesAsync(ct);
+
+    var defaultFields = new[] { new FormFieldSchema("notes", "Notes", "text", false) };
+    db.Queues.Add(new QueueEntity
+    {
+      Id = queueId,
+      TenantId = tenantId,
+      Name = string.IsNullOrWhiteSpace(req.DefaultQueueName) ? "Main Queue" : req.DefaultQueueName.Trim(),
+      Prefix = string.IsNullOrWhiteSpace(req.Prefix) ? "Q" : req.Prefix.Trim().ToUpperInvariant(),
+      FormSchemaJson = JsonSerializer.Serialize(defaultFields),
+      CatalogEnabled = req.Mode == BusinessMode.OrderQueue
+    });
+
+    var subEntity = new TenantSubscriptionEntity
+    {
+      TenantId = tenantId,
+      PlanCode = req.Plan.ToString().ToUpperInvariant(),
+      Status = "ACTIVE",
+      MaxHistoryDays = policy.MaxHistoryDays,
+      CanExportReports = policy.CanExport,
+      WhatsAppEnabled = req.WhatsAppAddon && policy.WhatsApp
+    };
+    db.TenantSubscriptions.Add(subEntity);
+
+    await db.SaveChangesAsync(ct);    
+
+    var subDto = new SubscriptionDto(
+        tenantId, req.Plan, SubscriptionStatus.Active,
+        subEntity.MaxHistoryDays, subEntity.CanExportReports, subEntity.WhatsAppEnabled, null);
+
+    return new EnrollTenantResponse(tenantId, queueId, req.Name.Trim(), req.Mode, subDto);
+  }
+
+  public async Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default)
+  {
+    var s = await db.TenantSubscriptions.AsNoTracking()
+        .FirstOrDefaultAsync(x => x.TenantId == tenantId, ct);
+    if (s is null) return null;
+
+    Enum.TryParse<PlanCode>(s.PlanCode, true, out var plan);
+    Enum.TryParse<SubscriptionStatus>(s.Status, true, out var status);
+    return new SubscriptionDto(tenantId, plan, status, s.MaxHistoryDays, s.CanExportReports, s.WhatsAppEnabled, null);
+  }
+
+  public async Task<QueueRecord?> GetQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct = default)
+  {
+    var q = await db.Queues.AsNoTracking()
+        .FirstOrDefaultAsync(x => x.Id == queueId && x.TenantId == tenantId, ct);
+    if (q is null) return null;
+
+    var fields = JsonSerializer.Deserialize<FormFieldSchema[]>(q.FormSchemaJson) ?? [];
+    return new QueueRecord(q.Id, q.TenantId, q.Name, q.Prefix, q.CatalogEnabled, fields);
+  }
+
+  public async Task<TokenDto> CreateTokenAsync(QueueRecord queue, CreateTokenRequest req, CancellationToken ct = default)
+  {
+    var today = DateOnly.FromDateTime(DateTime.UtcNow);
+    var existingCount = await db.Tokens.CountAsync(
+        t => t.TenantId == queue.TenantId && t.QueueId == queue.Id && t.ServiceDate == today, ct);
+    var seq = existingCount + 1;
+
+    var items = req.Items ?? [];
+    var subtotal = items.Sum(i => i.UnitPriceMinor * Math.Max(1, i.Quantity));
+    var tokenId = Guid.NewGuid();
+    var now = DateTimeOffset.UtcNow;
+
+    var entity = new TokenEntity
+    {
+      Id = tokenId,
+      TenantId = queue.TenantId,
+      QueueId = queue.Id,
+      TokenCode = $"{queue.Prefix}-{seq:000}",
+      Status = "WAITING",
+      CustomerName = req.CustomerName,
+      CustomerPhoneE164 = req.CustomerPhoneE164,
+      MetadataJson = JsonSerializer.Serialize(req.Metadata ?? []),
+      TotalMinor = subtotal,
+      ServiceDate = today,
+      CreatedAt = now,
+      Items = items.Select(i => new TokenItemEntity
+      {
+        Id = Guid.NewGuid(),
+        TokenId = tokenId,
+        TenantId = queue.TenantId,
+        ItemName = i.ItemName,
+        Quantity = Math.Max(1, i.Quantity),
+        UnitPriceMinor = i.UnitPriceMinor
+      }).ToList()
+    };
+
+    db.Tokens.Add(entity);
+    await db.SaveChangesAsync(ct);
+
+    return new TokenDto(
+        entity.Id, entity.TenantId, entity.QueueId, req.StationId,
+        entity.TokenCode, entity.Status, entity.CustomerName, entity.CustomerPhoneE164,
+        req.Metadata ?? [], items, subtotal, subtotal, entity.ServiceDate, entity.CreatedAt);
+  }
+
+  public async Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default)
+  {
+    var rows = await db.Tokens.AsNoTracking()
+        .Include(t => t.Items)
+        .Where(t => t.TenantId == tenantId)
+        .OrderBy(t => t.CreatedAt)
+        .ToListAsync(ct);
+
+    return rows.Select(t =>
+    {
+      var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(t.MetadataJson) ?? [];
+      var items = t.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
+      return new TokenDto(
+          t.Id, t.TenantId, t.QueueId, null, t.TokenCode, t.Status,
+          t.CustomerName, t.CustomerPhoneE164, meta, items, t.TotalMinor, t.TotalMinor,
+          t.ServiceDate, t.CreatedAt);
+    }).ToArray();
+  }
+
+  public async Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default)
+  {
+    var entity = await db.Tokens.Include(t => t.Items)
+        .FirstOrDefaultAsync(t => t.Id == tokenId && t.TenantId == tenantId, ct);
+    if (entity is null) return null;
+
+    entity.Status = req.Status.ToUpperInvariant();
+    await db.SaveChangesAsync(ct);
+
+    var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(entity.MetadataJson) ?? [];
+    var items = entity.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
+
+    return new TokenDto(
+        entity.Id, entity.TenantId, entity.QueueId, req.StationId, entity.TokenCode,
+        entity.Status, entity.CustomerName, entity.CustomerPhoneE164, meta, items,
+        entity.TotalMinor, entity.TotalMinor, entity.ServiceDate, entity.CreatedAt);
+  }
+
+  public async Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default)
+  {
+    var tokens = await db.Tokens.AsNoTracking()
+        .Where(t => t.TenantId == tenantId && t.ServiceDate == serviceDate)
+        .ToListAsync(ct);
+
+    var total = tokens.Count;
+    var completed = tokens.Count(t => t.Status == "DONE");
+    var cancelled = tokens.Count(t => t.Status == "CANCELLED");
+    var amount = tokens.Where(t => t.Status != "CANCELLED").Sum(t => t.TotalMinor);
+    var wrapId = Guid.NewGuid();
+    var now = DateTimeOffset.UtcNow;
+
+    await db.Database.ExecuteSqlInterpolatedAsync($"""
+            INSERT INTO daily_wrapups
+                (id, tenant_id, service_date, total_tokens, completed_tokens, cancelled_tokens, total_amount_minor, is_archived_for_tenant, wrapped_at)
+            VALUES
+                ({wrapId}, {tenantId}, {serviceDate}, {total}, {completed}, {cancelled}, {amount}, {isArchivedForTenant}, {now})
+            ON CONFLICT (tenant_id, service_date) DO UPDATE SET
+                total_tokens = EXCLUDED.total_tokens,
+                completed_tokens = EXCLUDED.completed_tokens,
+                cancelled_tokens = EXCLUDED.cancelled_tokens,
+                total_amount_minor = EXCLUDED.total_amount_minor,
+                is_archived_for_tenant = EXCLUDED.is_archived_for_tenant,
+                wrapped_at = EXCLUDED.wrapped_at;
+            """, ct);
+
+    return new DailyWrapUpDto(tenantId, serviceDate, total, completed, cancelled, amount, isArchivedForTenant, now);
+  }
+}
