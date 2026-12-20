@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using TokenFlow.Api.Contracts;
+using static TokenFlow.Api.Contracts.TenantContract;
 
 namespace TokenFlow.Api.Store;
 
@@ -8,7 +9,8 @@ public sealed record QueueRecord(Guid Id, Guid TenantId, string Name, string Pre
 public sealed class InMemoryTokenStore : ITokenStore
 {
     private readonly ConcurrentDictionary<Guid, string> _tenants = new();
-    private readonly ConcurrentDictionary<Guid, QueueRecord> _queues = new();
+  private readonly ConcurrentDictionary<Guid, TenantDto> _tenantsDto = new();
+  private readonly ConcurrentDictionary<Guid, QueueRecord> _queues = new();
     private readonly ConcurrentDictionary<Guid, SubscriptionDto> _subscriptions = new();
     private readonly ConcurrentDictionary<string, int> _counters = new();
     private readonly ConcurrentDictionary<Guid, List<TokenDto>> _tokensByTenant = new();
@@ -203,5 +205,45 @@ public sealed class InMemoryTokenStore : ITokenStore
 
     list.Add(item);
     return Task.FromResult(item);
+  }
+
+  public Task<IReadOnlyList<TenantDto>> ListTenantsAsync(string? postalCode = null, string? city = null, string? mode = null, bool includeInactive = false, CancellationToken ct = default)
+  {
+    IEnumerable<TenantDto> query = _tenantsDto.Values.Where(t => t.IsActive);
+
+    if (!string.IsNullOrWhiteSpace(postalCode))
+    {
+      var pin = postalCode.Trim();
+      query = query.Where(t => string.Equals(t.PostalCode, pin, StringComparison.OrdinalIgnoreCase));
+    }
+
+    if (!string.IsNullOrWhiteSpace(city))
+    {
+      var normalizedCity = city.Trim();
+      query = query.Where(t => t.City is not null && string.Equals(t.City, normalizedCity, StringComparison.OrdinalIgnoreCase));
+    }
+
+    if (!string.IsNullOrWhiteSpace(mode))
+    {
+      var normalizedMode = mode.Trim();
+      query = query.Where(t => string.Equals(t.Mode, normalizedMode, StringComparison.OrdinalIgnoreCase));
+    }
+
+    IReadOnlyList<TenantDto> result = query.OrderBy(t => t.Name).ToArray();
+    return Task.FromResult(result);
+  }
+
+  public Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default)
+  {
+    if (!_tenantsDto.TryGetValue(tenantId, out var existing))
+      return Task.FromResult(false);
+
+    // If your dictionary stores a record (TenantDto / immutable record), replace it using `with`
+    _tenantsDto[tenantId] = existing with { IsActive = isActive };
+
+    // (If your dictionary stores a mutable class like TenantEntity, use this instead:)
+    // existing.IsActive = isActive;
+
+    return Task.FromResult(true);
   }
 }

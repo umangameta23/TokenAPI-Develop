@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using System.Text.Json.Serialization;
 using TokenFlow.Api.Contracts;
 using TokenFlow.Api.Data;
 using TokenFlow.Api.Hubs;
@@ -30,6 +31,12 @@ builder.Services.AddCors(opt => opt.AddDefaultPolicy(p =>
      .AllowAnyHeader()
      .AllowAnyMethod()
      .AllowCredentials()));
+
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+  options.SerializerOptions.Converters.Add(new BusinessModeJsonConverter());
+  options.SerializerOptions.Converters.Add(new JsonStringEnumConverter());
+});
 
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
@@ -144,6 +151,39 @@ app.MapPost("/api/tenants/{tenantId:guid}/catalog", async (
 
   var created = await store.AddCatalogItemAsync(tenantId, req, ct);
   return Results.Created($"/api/tenants/{tenantId}/catalog/{created.Id}", created);
+});
+
+app.MapGet("/api/tenants", async (
+    string? postalCode,
+    string? city,
+    string? mode,
+    bool includeInactive,
+    ITokenStore store,
+    CancellationToken ct) =>
+{
+  var tenants = await store.ListTenantsAsync(postalCode, city, mode, includeInactive, ct);
+  return Results.Ok(tenants);
+});
+
+// Soft delete (hides from default GET /api/tenants?postalCode=411057)
+app.MapDelete("/api/tenants/{tenantId:guid}", async (
+    Guid tenantId,
+    ITokenStore store,
+    CancellationToken ct) =>
+{
+  var ok = await store.SetTenantActiveAsync(tenantId, false, ct);
+  return ok ? Results.NoContent() : Results.NotFound();
+});
+
+// Optional restore
+app.MapPatch("/api/tenants/{tenantId:guid}/active", async (
+    Guid tenantId,
+    bool isActive,
+    ITokenStore store,
+    CancellationToken ct) =>
+{
+  var ok = await store.SetTenantActiveAsync(tenantId, isActive, ct);
+  return ok ? Results.NoContent() : Results.NotFound();
 });
 
 app.Run();

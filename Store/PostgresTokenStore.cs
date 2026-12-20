@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using TokenFlow.Api.Contracts;
 using TokenFlow.Api.Data;
+using static TokenFlow.Api.Contracts.TenantContract;
 
 namespace TokenFlow.Api.Store;
 
@@ -14,12 +15,23 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
     var policy = PlanCatalog.For(req.Plan);
     var modeStr = req.Mode == BusinessMode.OrderQueue ? "order_queue" : "queue_only";
 
+    var slug = BuildSlug(req.Slug, req.Name, tenantId);
+
     db.Tenants.Add(new TenantEntity
     {
       Id = tenantId,
+      Slug = slug,
       Name = req.Name.Trim(),
       BusinessMode = modeStr,
+      Plan = req.Plan.ToString().ToUpperInvariant(),
+      HandoffTarget = string.IsNullOrWhiteSpace(req.HandoffTarget)
+          ? (string.IsNullOrWhiteSpace(req.DefaultQueueName) ? "Main Queue" : req.DefaultQueueName.Trim())
+          : req.HandoffTarget.Trim(),
+      Locality = req.Locality?.Trim(),
+      City = req.City?.Trim(),
+      PostalCode = req.PostalCode?.Trim(),
       CurrencyCode = "INR",
+      IsActive = true,
       CreatedAt = DateTimeOffset.UtcNow
     });
 
@@ -225,5 +237,86 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
     return new CatalogItemDto(
         entity.Id, entity.TenantId, entity.SkuCode, entity.Name,
         entity.Category, entity.UnitPriceMinor, entity.IsActive, entity.SortOrder);
+  }
+
+  public async Task<IReadOnlyList<TenantDto>> ListTenantsAsync(
+    string? postalCode = null,
+    string? city = null,
+    string? mode = null,
+    bool includeInactive = false,
+    CancellationToken ct = default)
+  {
+    var query = db.Tenants.AsNoTracking();
+
+    if (!includeInactive)
+      query = query.Where(t => t.IsActive);
+
+    if (!string.IsNullOrWhiteSpace(postalCode))
+    {
+      var pin = postalCode.Trim();
+      query = query.Where(t => t.PostalCode == pin);
+    }
+
+    if (!string.IsNullOrWhiteSpace(city))
+    {
+      var normalizedCity = city.Trim().ToLower();
+      query = query.Where(t => t.City != null && t.City.ToLower() == normalizedCity);
+    }
+
+    if (!string.IsNullOrWhiteSpace(mode))
+    {
+      var normalizedMode = mode.Trim();
+      query = query.Where(t => t.Mode == normalizedMode);
+    }
+
+    return await query
+        .OrderBy(t => t.Name)
+        .Select(t => new TenantDto(
+            t.Id,
+            t.Slug,
+            t.Name,
+            t.Mode,
+            t.Plan,
+            t.HandoffTarget,
+            t.Locality,
+            t.City,
+            t.PostalCode,
+            t.Latitude,
+            t.Longitude,
+            db.Queues
+                .Where(q => q.TenantId == t.Id)
+                .OrderBy(q => q.Id)
+                .Select(q => (Guid?)q.Id)
+                .FirstOrDefault(),
+            t.IsActive,
+            t.CreatedAt))
+        .ToListAsync(ct);
+  }
+
+  public async Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default)
+  {
+    var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId, ct);
+    if (tenant is null) return false;
+
+    tenant.IsActive = isActive;
+    await db.SaveChangesAsync(ct);
+    return true;
+  }
+
+  private static string BuildSlug(string? requestedSlug, string name, Guid tenantId)
+  {
+    var source = string.IsNullOrWhiteSpace(requestedSlug) ? name : requestedSlug;
+    var chars = source
+        .ToLowerInvariant()
+        .Select(ch => char.IsLetterOrDigit(ch) ? ch : '-')
+        .ToArray();
+    var slug = new string(chars).Trim('-');
+    while (slug.Contains("--", StringComparison.Ordinal))
+      slug = slug.Replace("--", "-", StringComparison.Ordinal);
+
+    if (string.IsNullOrWhiteSpace(slug))
+    return tenantId.ToString("N")[..8];
+
+    return $"{(slug.Length > 40 ? slug[..40].Trim('-') : slug)}-{tenantId.ToString("N")[..4]}";
   }
 }

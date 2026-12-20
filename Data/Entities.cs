@@ -12,10 +12,16 @@ public sealed class TenantEntity
   [Column("currency_code")] public string CurrencyCode { get; set; } = "INR";
   [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
   [Column("postal_code")] public string? PostalCode { get; set; }
+  [Column("slug")] public string Slug { get; set; } = string.Empty;
+  [Column("handoff_target")] public string? HandoffTarget { get; set; }
   [Column("locality")] public string? Locality { get; set; }
   [Column("city")] public string? City { get; set; }
   [Column("latitude")] public double? Latitude { get; set; }
   [Column("longitude")] public double? Longitude { get; set; }
+  [Column("mode")] public string Mode { get; set; } = "queue_only";
+  [Column("plan")] public string Plan { get; set; } = "FREE";
+  [Column("is_active")] public bool IsActive { get; set; } = true;
+  
 }
 
 [Table("queues")]

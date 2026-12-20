@@ -63,11 +63,18 @@ public sealed record SubscriptionDto(
 
 public sealed record EnrollTenantRequest(
     string Name,
-    BusinessMode Mode,
-    string? DefaultQueueName,
-    string? Prefix,
+    BusinessMode Mode = BusinessMode.OrderQueue,
+    string? DefaultQueueName = null,
+    string? Prefix = null,
     PlanCode Plan = PlanCode.Free,
-    bool WhatsAppAddon = false
+    bool WhatsAppAddon = false,
+    string? Slug = null,
+    string? HandoffTarget = null,
+    string? Locality = null,
+    string? City = null,
+    string? PostalCode = null,
+    double? Latitude = null,
+    double? Longitude = null
 );
 
 public sealed record EnrollTenantResponse(
