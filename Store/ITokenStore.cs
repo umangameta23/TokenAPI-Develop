@@ -1,4 +1,6 @@
 using TokenFlow.Api.Contracts;
+using TokenFlow.Api.Data;
+using static TokenFlow.Api.Contracts.TenantContract;
 
 namespace TokenFlow.Api.Store;
 
@@ -13,4 +15,11 @@ public interface ITokenStore
   Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default);
   Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(Guid tenantId, bool activeOnly = true, CancellationToken ct = default);
   Task<CatalogItemDto> AddCatalogItemAsync(Guid tenantId, UpsertCatalogItemRequest req, CancellationToken ct = default);
+  Task<IReadOnlyList<TenantDto>> ListTenantsAsync(
+    string? postalCode = null,
+    string? city = null,
+    string? mode = null,
+    bool includeInactive = false,
+    CancellationToken ct = default);
+  Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default);
 }
