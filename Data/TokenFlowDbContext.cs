@@ -10,6 +10,7 @@ public sealed class TokenFlowDbContext(DbContextOptions<TokenFlowDbContext> opti
   public DbSet<TokenItemEntity> TokenItems => Set<TokenItemEntity>();
   public DbSet<TenantSubscriptionEntity> TenantSubscriptions => Set<TenantSubscriptionEntity>();
   public DbSet<DailyWrapUpEntity> DailyWrapUps => Set<DailyWrapUpEntity>();
+  public DbSet<TenantCatalogItemEntity> TenantCatalogItems => Set<TenantCatalogItemEntity>();
 
   protected override void OnModelCreating(ModelBuilder modelBuilder)
   {

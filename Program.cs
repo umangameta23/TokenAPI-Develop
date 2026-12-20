@@ -121,4 +121,29 @@ app.MapPost("/api/tenants/{tenantId:guid}/wrap-up", async (
   ));
 });
 
+// Tenant Admin / Customer QR: fetch dynamic catalog (visit types or SKUs)
+app.MapGet("/api/tenants/{tenantId:guid}/catalog", async (
+    Guid tenantId,
+    bool activeOnly,
+    ITokenStore store,
+    CancellationToken ct) =>
+{
+  var items = await store.GetCatalogAsync(tenantId, activeOnly, ct);
+  return Results.Ok(items);
+});
+
+// Tenant Admin: add a visit type (0 price) or SKU/product (price in paise)
+app.MapPost("/api/tenants/{tenantId:guid}/catalog", async (
+    Guid tenantId,
+    UpsertCatalogItemRequest req,
+    ITokenStore store,
+    CancellationToken ct) =>
+{
+  if (string.IsNullOrWhiteSpace(req.Name))
+    return Results.BadRequest(new { error = "Name is required." });
+
+  var created = await store.AddCatalogItemAsync(tenantId, req, ct);
+  return Results.Created($"/api/tenants/{tenantId}/catalog/{created.Id}", created);
+});
+
 app.Run();
