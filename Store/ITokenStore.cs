@@ -11,4 +11,6 @@ public interface ITokenStore
   Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default);
   Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default);
   Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default);
+  Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(Guid tenantId, bool activeOnly = true, CancellationToken ct = default);
+  Task<CatalogItemDto> AddCatalogItemAsync(Guid tenantId, UpsertCatalogItemRequest req, CancellationToken ct = default);
 }

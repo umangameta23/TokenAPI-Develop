@@ -189,4 +189,41 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
 
     return new DailyWrapUpDto(tenantId, serviceDate, total, completed, cancelled, amount, isArchivedForTenant, now);
   }
+  public async Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(Guid tenantId, bool activeOnly = true, CancellationToken ct = default)
+  {
+    var query = db.TenantCatalogItems.AsNoTracking()
+        .Where(x => x.TenantId == tenantId);
+
+    if (activeOnly)
+      query = query.Where(x => x.IsActive);
+
+    return await query
+        .OrderBy(x => x.SortOrder)
+        .ThenBy(x => x.Name)
+        .Select(x => new CatalogItemDto(
+            x.Id, x.TenantId, x.SkuCode, x.Name, x.Category, x.UnitPriceMinor, x.IsActive, x.SortOrder))
+        .ToListAsync(ct);
+  }
+
+  public async Task<CatalogItemDto> AddCatalogItemAsync(Guid tenantId, UpsertCatalogItemRequest req, CancellationToken ct = default)
+  {
+    var entity = new TenantCatalogItemEntity
+    {
+      Id = Guid.NewGuid(),
+      TenantId = tenantId,
+      SkuCode = string.IsNullOrWhiteSpace(req.SkuCode) ? null : req.SkuCode.Trim(),
+      Name = req.Name.Trim(),
+      Category = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+      UnitPriceMinor = Math.Max(0, req.UnitPriceMinor),
+      IsActive = req.IsActive,
+      SortOrder = req.SortOrder
+    };
+
+    db.TenantCatalogItems.Add(entity);
+    await db.SaveChangesAsync(ct);
+
+    return new CatalogItemDto(
+        entity.Id, entity.TenantId, entity.SkuCode, entity.Name,
+        entity.Category, entity.UnitPriceMinor, entity.IsActive, entity.SortOrder);
+  }
 }

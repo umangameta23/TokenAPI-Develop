@@ -11,6 +11,11 @@ public sealed class TenantEntity
   [Column("business_mode")] public string BusinessMode { get; set; } = "queue_only";
   [Column("currency_code")] public string CurrencyCode { get; set; } = "INR";
   [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
+  [Column("postal_code")] public string? PostalCode { get; set; }
+  [Column("locality")] public string? Locality { get; set; }
+  [Column("city")] public string? City { get; set; }
+  [Column("latitude")] public double? Latitude { get; set; }
+  [Column("longitude")] public double? Longitude { get; set; }
 }
 
 [Table("queues")]
@@ -75,4 +80,17 @@ public sealed class DailyWrapUpEntity
   [Column("total_amount_minor")] public long TotalAmountMinor { get; set; }
   [Column("is_archived_for_tenant")] public bool IsArchivedForTenant { get; set; }
   [Column("wrapped_at")] public DateTimeOffset WrappedAt { get; set; }
+}
+
+[Table("tenant_catalog_items")]
+public sealed class TenantCatalogItemEntity
+{
+  [Key, Column("id")] public Guid Id { get; set; }
+  [Column("tenant_id")] public Guid TenantId { get; set; }
+  [Column("sku_code")] public string? SkuCode { get; set; }
+  [Column("name")] public string Name { get; set; } = string.Empty;
+  [Column("category")] public string? Category { get; set; }
+  [Column("unit_price_minor")] public long UnitPriceMinor { get; set; }
+  [Column("is_active")] public bool IsActive { get; set; } = true;
+  [Column("sort_order")] public int SortOrder { get; set; }
 }

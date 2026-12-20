@@ -13,8 +13,8 @@ public sealed class InMemoryTokenStore : ITokenStore
     private readonly ConcurrentDictionary<string, int> _counters = new();
     private readonly ConcurrentDictionary<Guid, List<TokenDto>> _tokensByTenant = new();
     private readonly ConcurrentDictionary<string, DailyWrapUpDto> _wrapups = new();
-
-    public InMemoryTokenStore()
+    private readonly ConcurrentDictionary<Guid, List<CatalogItemDto>> _catalogByTenant = new();
+  public InMemoryTokenStore()
     {
         var clinicTenant = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var clinicQueue = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -163,4 +163,45 @@ public sealed class InMemoryTokenStore : ITokenStore
 
   public Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default) =>
       Task.FromResult(ComputeWrapUp(tenantId, serviceDate, isArchivedForTenant));
+
+  public Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(
+      Guid tenantId,
+      bool activeOnly = true,
+      CancellationToken ct = default)
+  {
+    if (!_catalogByTenant.TryGetValue(tenantId, out var items))
+      return Task.FromResult<IReadOnlyList<CatalogItemDto>>([]);
+
+    IEnumerable<CatalogItemDto> query = items;
+    if (activeOnly)
+      query = query.Where(x => x.IsActive);
+
+    IReadOnlyList<CatalogItemDto> result = query
+        .OrderBy(x => x.SortOrder)
+        .ThenBy(x => x.Name)
+        .ToArray();
+
+    return Task.FromResult(result);
+  }
+
+  public Task<CatalogItemDto> AddCatalogItemAsync(
+      Guid tenantId,
+      UpsertCatalogItemRequest req,
+      CancellationToken ct = default)
+  {
+    var list = _catalogByTenant.GetOrAdd(tenantId, static _ => []);
+
+    var item = new CatalogItemDto(
+        Id: Guid.NewGuid(),
+        TenantId: tenantId,
+        SkuCode: string.IsNullOrWhiteSpace(req.SkuCode) ? null : req.SkuCode.Trim(),
+        Name: req.Name.Trim(),
+        Category: string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+        UnitPriceMinor: Math.Max(0, req.UnitPriceMinor),
+        IsActive: req.IsActive,
+        SortOrder: req.SortOrder);
+
+    list.Add(item);
+    return Task.FromResult(item);
+  }
 }
