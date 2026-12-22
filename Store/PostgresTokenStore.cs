@@ -6,7 +6,7 @@ using static TokenFlow.Api.Contracts.TenantContract;
 
 namespace TokenFlow.Api.Store;
 
-public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
+public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
 {
   public async Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default)
   {
@@ -60,7 +60,7 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
     };
     db.TenantSubscriptions.Add(subEntity);
 
-    await db.SaveChangesAsync(ct);    
+    await db.SaveChangesAsync(ct);
 
     var subDto = new SubscriptionDto(
         tenantId, req.Plan, SubscriptionStatus.Active,
@@ -315,8 +315,31 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) :ITokenStore
       slug = slug.Replace("--", "-", StringComparison.Ordinal);
 
     if (string.IsNullOrWhiteSpace(slug))
-    return tenantId.ToString("N")[..8];
+      return tenantId.ToString("N")[..8];
 
     return $"{(slug.Length > 40 ? slug[..40].Trim('-') : slug)}-{tenantId.ToString("N")[..4]}";
+  }
+
+  public async Task<bool> UpdatePlanAsync(Guid tenantId, PlanCode plan, CancellationToken ct = default)
+  {
+    var tenant = await db.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId, ct);
+    if (tenant is null) return false;
+
+    var policy = PlanCatalog.For(plan);
+    var planCode = plan.ToString().ToUpperInvariant();
+
+    tenant.Plan = planCode;
+
+    var sub = await db.TenantSubscriptions.FirstOrDefaultAsync(s => s.TenantId == tenantId, ct);
+    if (sub is not null)
+    {
+      sub.PlanCode = planCode;
+      sub.MaxHistoryDays = policy.MaxHistoryDays;
+      sub.CanExportReports = policy.CanExport;
+      sub.WhatsAppEnabled = sub.WhatsAppEnabled && policy.WhatsApp;
+    }
+
+    await db.SaveChangesAsync(ct);
+    return true;
   }
 }

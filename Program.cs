@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using System.Text.Json.Serialization;
 using TokenFlow.Api.Contracts;
 using TokenFlow.Api.Data;
+using TokenFlow.Api.Endpoints;
 using TokenFlow.Api.Hubs;
 using TokenFlow.Api.Store;
 
@@ -54,15 +55,8 @@ app.MapHub<TokenHub>("/hubs/tokens");
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok", utc = DateTimeOffset.UtcNow }));
 
-// Super Admin: enroll a new clinic / restaurant / salon
-app.MapPost("/api/admin/tenants", async (EnrollTenantRequest req, ITokenStore store, CancellationToken ct) =>
-{
-  if (string.IsNullOrWhiteSpace(req.Name))
-    return Results.BadRequest(new { error = "Name is required." });
-
-  var created = await store.EnrollTenantAsync(req, ct);
-  return Results.Created($"/api/tenants/{created.TenantId}/subscription", created);
-});
+// Tenant CRUD, enrollment, status & plan endpoints
+app.MapTenantEndpoints();
 
 app.MapGet("/api/tenants/{tenantId:guid}/subscription", async (Guid tenantId, ITokenStore store, CancellationToken ct) =>
 {
@@ -151,39 +145,6 @@ app.MapPost("/api/tenants/{tenantId:guid}/catalog", async (
 
   var created = await store.AddCatalogItemAsync(tenantId, req, ct);
   return Results.Created($"/api/tenants/{tenantId}/catalog/{created.Id}", created);
-});
-
-app.MapGet("/api/tenants", async (
-    string? postalCode,
-    string? city,
-    string? mode,
-    bool includeInactive,
-    ITokenStore store,
-    CancellationToken ct) =>
-{
-  var tenants = await store.ListTenantsAsync(postalCode, city, mode, includeInactive, ct);
-  return Results.Ok(tenants);
-});
-
-// Soft delete (hides from default GET /api/tenants?postalCode=411057)
-app.MapDelete("/api/tenants/{tenantId:guid}", async (
-    Guid tenantId,
-    ITokenStore store,
-    CancellationToken ct) =>
-{
-  var ok = await store.SetTenantActiveAsync(tenantId, false, ct);
-  return ok ? Results.NoContent() : Results.NotFound();
-});
-
-// Optional restore
-app.MapPatch("/api/tenants/{tenantId:guid}/active", async (
-    Guid tenantId,
-    bool isActive,
-    ITokenStore store,
-    CancellationToken ct) =>
-{
-  var ok = await store.SetTenantActiveAsync(tenantId, isActive, ct);
-  return ok ? Results.NoContent() : Results.NotFound();
 });
 
 app.Run();

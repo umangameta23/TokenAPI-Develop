@@ -9,14 +9,14 @@ public sealed record QueueRecord(Guid Id, Guid TenantId, string Name, string Pre
 public sealed class InMemoryTokenStore : ITokenStore
 {
     private readonly ConcurrentDictionary<Guid, string> _tenants = new();
-  private readonly ConcurrentDictionary<Guid, TenantDto> _tenantsDto = new();
-  private readonly ConcurrentDictionary<Guid, QueueRecord> _queues = new();
+    private readonly ConcurrentDictionary<Guid, TenantDto> _tenantsDto = new();
+    private readonly ConcurrentDictionary<Guid, QueueRecord> _queues = new();
     private readonly ConcurrentDictionary<Guid, SubscriptionDto> _subscriptions = new();
     private readonly ConcurrentDictionary<string, int> _counters = new();
     private readonly ConcurrentDictionary<Guid, List<TokenDto>> _tokensByTenant = new();
     private readonly ConcurrentDictionary<string, DailyWrapUpDto> _wrapups = new();
     private readonly ConcurrentDictionary<Guid, List<CatalogItemDto>> _catalogByTenant = new();
-  public InMemoryTokenStore()
+    public InMemoryTokenStore()
     {
         var clinicTenant = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var clinicQueue = Guid.Parse("11111111-1111-1111-1111-111111111111");
@@ -145,105 +145,122 @@ public sealed class InMemoryTokenStore : ITokenStore
     }
 
 
-  public Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default) =>
-        Task.FromResult(EnrollTenant(req));
+    public Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default) =>
+          Task.FromResult(EnrollTenant(req));
 
-  public Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default) =>
-      Task.FromResult(GetSubscription(tenantId));
+    public Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult(GetSubscription(tenantId));
 
-  public Task<QueueRecord?> GetQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct = default) =>
-      Task.FromResult(GetQueue(tenantId, queueId));
+    public Task<QueueRecord?> GetQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct = default) =>
+        Task.FromResult(GetQueue(tenantId, queueId));
 
-  public Task<TokenDto> CreateTokenAsync(QueueRecord queue, CreateTokenRequest req, CancellationToken ct = default) =>
-      Task.FromResult(CreateToken(queue, req));
+    public Task<TokenDto> CreateTokenAsync(QueueRecord queue, CreateTokenRequest req, CancellationToken ct = default) =>
+        Task.FromResult(CreateToken(queue, req));
 
-  public Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default) =>
-      Task.FromResult(GetTokens(tenantId));
+    public Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default) =>
+        Task.FromResult(GetTokens(tenantId));
 
-  public Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default) =>
-      Task.FromResult(UpdateStatus(tenantId, tokenId, req));
+    public Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default) =>
+        Task.FromResult(UpdateStatus(tenantId, tokenId, req));
 
-  public Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default) =>
-      Task.FromResult(ComputeWrapUp(tenantId, serviceDate, isArchivedForTenant));
+    public Task<DailyWrapUpDto> UpsertWrapUpAsync(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant, CancellationToken ct = default) =>
+        Task.FromResult(ComputeWrapUp(tenantId, serviceDate, isArchivedForTenant));
 
-  public Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(
-      Guid tenantId,
-      bool activeOnly = true,
-      CancellationToken ct = default)
-  {
-    if (!_catalogByTenant.TryGetValue(tenantId, out var items))
-      return Task.FromResult<IReadOnlyList<CatalogItemDto>>([]);
-
-    IEnumerable<CatalogItemDto> query = items;
-    if (activeOnly)
-      query = query.Where(x => x.IsActive);
-
-    IReadOnlyList<CatalogItemDto> result = query
-        .OrderBy(x => x.SortOrder)
-        .ThenBy(x => x.Name)
-        .ToArray();
-
-    return Task.FromResult(result);
-  }
-
-  public Task<CatalogItemDto> AddCatalogItemAsync(
-      Guid tenantId,
-      UpsertCatalogItemRequest req,
-      CancellationToken ct = default)
-  {
-    var list = _catalogByTenant.GetOrAdd(tenantId, static _ => []);
-
-    var item = new CatalogItemDto(
-        Id: Guid.NewGuid(),
-        TenantId: tenantId,
-        SkuCode: string.IsNullOrWhiteSpace(req.SkuCode) ? null : req.SkuCode.Trim(),
-        Name: req.Name.Trim(),
-        Category: string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
-        UnitPriceMinor: Math.Max(0, req.UnitPriceMinor),
-        IsActive: req.IsActive,
-        SortOrder: req.SortOrder);
-
-    list.Add(item);
-    return Task.FromResult(item);
-  }
-
-  public Task<IReadOnlyList<TenantDto>> ListTenantsAsync(string? postalCode = null, string? city = null, string? mode = null, bool includeInactive = false, CancellationToken ct = default)
-  {
-    IEnumerable<TenantDto> query = _tenantsDto.Values.Where(t => t.IsActive);
-
-    if (!string.IsNullOrWhiteSpace(postalCode))
+    public Task<IReadOnlyList<CatalogItemDto>> GetCatalogAsync(
+        Guid tenantId,
+        bool activeOnly = true,
+        CancellationToken ct = default)
     {
-      var pin = postalCode.Trim();
-      query = query.Where(t => string.Equals(t.PostalCode, pin, StringComparison.OrdinalIgnoreCase));
+        if (!_catalogByTenant.TryGetValue(tenantId, out var items))
+            return Task.FromResult<IReadOnlyList<CatalogItemDto>>([]);
+
+        IEnumerable<CatalogItemDto> query = items;
+        if (activeOnly)
+            query = query.Where(x => x.IsActive);
+
+        IReadOnlyList<CatalogItemDto> result = query
+            .OrderBy(x => x.SortOrder)
+            .ThenBy(x => x.Name)
+            .ToArray();
+
+        return Task.FromResult(result);
     }
 
-    if (!string.IsNullOrWhiteSpace(city))
+    public Task<CatalogItemDto> AddCatalogItemAsync(
+        Guid tenantId,
+        UpsertCatalogItemRequest req,
+        CancellationToken ct = default)
     {
-      var normalizedCity = city.Trim();
-      query = query.Where(t => t.City is not null && string.Equals(t.City, normalizedCity, StringComparison.OrdinalIgnoreCase));
+        var list = _catalogByTenant.GetOrAdd(tenantId, static _ => []);
+
+        var item = new CatalogItemDto(
+            Id: Guid.NewGuid(),
+            TenantId: tenantId,
+            SkuCode: string.IsNullOrWhiteSpace(req.SkuCode) ? null : req.SkuCode.Trim(),
+            Name: req.Name.Trim(),
+            Category: string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+            UnitPriceMinor: Math.Max(0, req.UnitPriceMinor),
+            IsActive: req.IsActive,
+            SortOrder: req.SortOrder);
+
+        list.Add(item);
+        return Task.FromResult(item);
     }
 
-    if (!string.IsNullOrWhiteSpace(mode))
+    public Task<IReadOnlyList<TenantDto>> ListTenantsAsync(string? postalCode = null, string? city = null, string? mode = null, bool includeInactive = false, CancellationToken ct = default)
     {
-      var normalizedMode = mode.Trim();
-      query = query.Where(t => string.Equals(t.Mode, normalizedMode, StringComparison.OrdinalIgnoreCase));
+        IEnumerable<TenantDto> query = _tenantsDto.Values.Where(t => t.IsActive);
+
+        if (!string.IsNullOrWhiteSpace(postalCode))
+        {
+            var pin = postalCode.Trim();
+            query = query.Where(t => string.Equals(t.PostalCode, pin, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(city))
+        {
+            var normalizedCity = city.Trim();
+            query = query.Where(t => t.City is not null && string.Equals(t.City, normalizedCity, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (!string.IsNullOrWhiteSpace(mode))
+        {
+            var normalizedMode = mode.Trim();
+            query = query.Where(t => string.Equals(t.Mode, normalizedMode, StringComparison.OrdinalIgnoreCase));
+        }
+
+        IReadOnlyList<TenantDto> result = query.OrderBy(t => t.Name).ToArray();
+        return Task.FromResult(result);
     }
 
-    IReadOnlyList<TenantDto> result = query.OrderBy(t => t.Name).ToArray();
-    return Task.FromResult(result);
-  }
+    public Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default)
+    {
+        if (!_tenantsDto.TryGetValue(tenantId, out var existing))
+            return Task.FromResult(false);
 
-  public Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default)
-  {
-    if (!_tenantsDto.TryGetValue(tenantId, out var existing))
-      return Task.FromResult(false);
+        // If your dictionary stores a record (TenantDto / immutable record), replace it using `with`
+        _tenantsDto[tenantId] = existing with { IsActive = isActive };
 
-    // If your dictionary stores a record (TenantDto / immutable record), replace it using `with`
-    _tenantsDto[tenantId] = existing with { IsActive = isActive };
+        // (If your dictionary stores a mutable class like TenantEntity, use this instead:)
+        // existing.IsActive = isActive;
 
-    // (If your dictionary stores a mutable class like TenantEntity, use this instead:)
-    // existing.IsActive = isActive;
+        return Task.FromResult(true);
+    }
 
-    return Task.FromResult(true);
-  }
+    public Task<bool> UpdatePlanAsync(Guid tenantId, PlanCode plan, CancellationToken ct)
+    {
+        if (!_subscriptions.TryGetValue(tenantId, out var current))
+            return Task.FromResult(false);
+
+        var limits = PlanCatalog.For(plan);
+        _subscriptions[tenantId] = current with
+        {
+            Plan = plan,
+            MaxHistoryDays = limits.MaxHistoryDays,
+            CanExportReports = limits.CanExport,
+            WhatsAppEnabled = limits.WhatsApp
+        };
+
+        return Task.FromResult(true);
+    }
 }
