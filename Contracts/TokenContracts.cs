@@ -90,7 +90,6 @@ public sealed record SetTenantStatusRequest(bool IsActive);
 
 public sealed record UpdateTenantPlanRequest(string Plan);
 
-public sealed record WrapUpRequest(DateOnly? ServiceDate, bool SaveToHistory = true);
 
 public sealed record DailyWrapUpDto(
     Guid TenantId,
