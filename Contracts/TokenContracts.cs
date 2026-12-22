@@ -48,7 +48,8 @@ public sealed record TokenDto(
     long SubtotalMinor,
     long TotalMinor,
     DateOnly ServiceDate,
-    DateTimeOffset CreatedAt
+    DateTimeOffset CreatedAt,
+    bool IsPaid = false
 );
 
 public sealed record SubscriptionDto(
@@ -117,3 +118,6 @@ public static class PlanCatalog
         _ => (1, false, false)
     };
 }
+
+public sealed record SetTokenPaymentRequest(bool IsPaid);
+public sealed record ResetTokenSequenceRequest(string? ServiceDate);

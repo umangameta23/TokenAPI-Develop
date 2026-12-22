@@ -21,7 +21,6 @@ public sealed class TenantEntity
   [Column("mode")] public string Mode { get; set; } = "queue_only";
   [Column("plan")] public string Plan { get; set; } = "FREE";
   [Column("is_active")] public bool IsActive { get; set; } = true;
-  
 }
 
 [Table("queues")]
@@ -43,6 +42,7 @@ public sealed class TokenEntity
   [Column("queue_id")] public Guid QueueId { get; set; }
   [Column("token_code")] public string TokenCode { get; set; } = string.Empty;
   [Column("status")] public string Status { get; set; } = "WAITING";
+  [Column("is_paid")] public bool IsPaid { get; set; }
   [Column("customer_name")] public string? CustomerName { get; set; }
   [Column("customer_phone_e164")] public string? CustomerPhoneE164 { get; set; }
   [Column("metadata_json", TypeName = "jsonb")] public string MetadataJson { get; set; } = "{}";
@@ -72,6 +72,8 @@ public sealed class TenantSubscriptionEntity
   [Column("max_history_days")] public int MaxHistoryDays { get; set; } = 1;
   [Column("can_export_reports")] public bool CanExportReports { get; set; }
   [Column("whatsapp_enabled")] public bool WhatsAppEnabled { get; set; }
+  [Column("whatsapp_quota_total")] public int WhatsAppQuotaTotal { get; set; } = 100;
+  [Column("whatsapp_quota_used")] public int WhatsAppQuotaUsed { get; set; }
 }
 
 [Table("daily_wrapups")]
@@ -99,4 +101,13 @@ public sealed class TenantCatalogItemEntity
   [Column("unit_price_minor")] public long UnitPriceMinor { get; set; }
   [Column("is_active")] public bool IsActive { get; set; } = true;
   [Column("sort_order")] public int SortOrder { get; set; }
+}
+
+[Table("tenant_token_sequences")]
+public sealed class TenantTokenSequenceEntity
+{
+  [Column("tenant_id")] public Guid TenantId { get; set; }
+  [Column("service_date")] public DateOnly ServiceDate { get; set; }
+  [Column("last_sequence")] public int LastSequence { get; set; }
+  [Column("updated_at")] public DateTimeOffset UpdatedAt { get; set; }
 }

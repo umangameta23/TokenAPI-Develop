@@ -147,4 +147,37 @@ app.MapPost("/api/tenants/{tenantId:guid}/catalog", async (
   return Results.Created($"/api/tenants/{tenantId}/catalog/{created.Id}", created);
 });
 
+app.MapPatch("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/payment", async (
+    Guid tenantId,
+    Guid tokenId,
+    SetTokenPaymentRequest request,
+    ITokenStore store,
+    IHubContext<TokenHub> hubContext,
+    CancellationToken ct) =>
+{
+  var updated = await store.SetTokenPaymentAsync(tenantId, tokenId, request.IsPaid, ct);
+  if (updated is null) return Results.NotFound();
+
+  await hubContext.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", updated, ct);
+  return Results.Ok(updated);
+});
+
+app.MapPost("/api/tenants/{tenantId:guid}/tokens/reset", async (
+    Guid tenantId,
+    ResetTokenSequenceRequest? request,
+    ITokenStore store,
+    IHubContext<TokenHub> hubContext,
+    CancellationToken ct) =>
+{
+  var serviceDate = string.IsNullOrWhiteSpace(request?.ServiceDate)
+      ? DateOnly.FromDateTime(DateTime.UtcNow).ToString("yyyy-MM-dd")
+      : request.ServiceDate;
+
+  await store.ResetSequenceAsync(tenantId, serviceDate, ct);
+  await hubContext.Clients.Group($"tenant:{tenantId}")
+      .SendAsync("TokenSequenceReset", new { tenantId, serviceDate, nextSequence = 1 }, ct);
+
+  return Results.Ok(new { tenantId, serviceDate, nextSequence = 1 });
+});
+
 app.Run();

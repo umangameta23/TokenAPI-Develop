@@ -16,6 +16,7 @@ public sealed class InMemoryTokenStore : ITokenStore
     private readonly ConcurrentDictionary<Guid, List<TokenDto>> _tokensByTenant = new();
     private readonly ConcurrentDictionary<string, DailyWrapUpDto> _wrapups = new();
     private readonly ConcurrentDictionary<Guid, List<CatalogItemDto>> _catalogByTenant = new();
+
     public InMemoryTokenStore()
     {
         var clinicTenant = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -99,7 +100,8 @@ public sealed class InMemoryTokenStore : ITokenStore
             SubtotalMinor: subtotal,
             TotalMinor: subtotal,
             ServiceDate: today,
-            CreatedAt: DateTimeOffset.UtcNow
+            CreatedAt: DateTimeOffset.UtcNow,
+            IsPaid: false
         );
 
         var list = _tokensByTenant.GetOrAdd(queue.TenantId, _ => []);
@@ -127,6 +129,44 @@ public sealed class InMemoryTokenStore : ITokenStore
         }
     }
 
+    public Task<TokenDto?> SetTokenPaymentAsync(
+        Guid tenantId,
+        Guid tokenId,
+        bool isPaid,
+        CancellationToken ct = default)
+    {
+        if (!_tokensByTenant.TryGetValue(tenantId, out var list))
+            return Task.FromResult<TokenDto?>(null);
+
+        lock (list)
+        {
+            var idx = list.FindIndex(t => t.Id == tokenId);
+            if (idx < 0) return Task.FromResult<TokenDto?>(null);
+
+            var updated = list[idx] with { IsPaid = isPaid };
+            list[idx] = updated;
+            return Task.FromResult<TokenDto?>(updated);
+        }
+    }
+
+    public Task ResetSequenceAsync(
+        Guid tenantId,
+        string serviceDate,
+        CancellationToken ct = default)
+    {
+        var suffix = $":{tenantId}:";
+        foreach (var key in _counters.Keys.ToArray())
+        {
+            if (key.Contains(suffix, StringComparison.Ordinal) &&
+                key.EndsWith($":{serviceDate}", StringComparison.Ordinal))
+            {
+                _counters[key] = 0;
+            }
+        }
+
+        return Task.CompletedTask;
+    }
+
     public DailyWrapUpDto ComputeWrapUp(Guid tenantId, DateOnly serviceDate, bool isArchivedForTenant)
     {
         var tokens = GetTokens(tenantId).Where(t => t.ServiceDate == serviceDate).ToArray();
@@ -144,9 +184,8 @@ public sealed class InMemoryTokenStore : ITokenStore
         return wrapup;
     }
 
-
     public Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default) =>
-          Task.FromResult(EnrollTenant(req));
+        Task.FromResult(EnrollTenant(req));
 
     public Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default) =>
         Task.FromResult(GetSubscription(tenantId));
@@ -209,7 +248,7 @@ public sealed class InMemoryTokenStore : ITokenStore
 
     public Task<IReadOnlyList<TenantDto>> ListTenantsAsync(string? postalCode = null, string? city = null, string? mode = null, bool includeInactive = false, CancellationToken ct = default)
     {
-        IEnumerable<TenantDto> query = _tenantsDto.Values.Where(t => t.IsActive);
+        IEnumerable<TenantDto> query = _tenantsDto.Values.Where(t => includeInactive || t.IsActive);
 
         if (!string.IsNullOrWhiteSpace(postalCode))
         {
@@ -238,12 +277,7 @@ public sealed class InMemoryTokenStore : ITokenStore
         if (!_tenantsDto.TryGetValue(tenantId, out var existing))
             return Task.FromResult(false);
 
-        // If your dictionary stores a record (TenantDto / immutable record), replace it using `with`
         _tenantsDto[tenantId] = existing with { IsActive = isActive };
-
-        // (If your dictionary stores a mutable class like TenantEntity, use this instead:)
-        // existing.IsActive = isActive;
-
         return Task.FromResult(true);
     }
 

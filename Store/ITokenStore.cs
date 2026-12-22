@@ -23,4 +23,15 @@ public interface ITokenStore
     CancellationToken ct = default);
   Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default);
   Task<bool> UpdatePlanAsync(Guid tenantId, PlanCode plan, CancellationToken ct);
+
+  Task<TokenDto?> SetTokenPaymentAsync(
+    Guid tenantId,
+    Guid tokenId,
+    bool isPaid,
+    CancellationToken ct = default);
+
+  Task ResetSequenceAsync(
+      Guid tenantId,
+      string serviceDate,
+      CancellationToken ct = default);
 }
