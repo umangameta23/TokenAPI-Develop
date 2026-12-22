@@ -85,6 +85,10 @@ public sealed record EnrollTenantResponse(
     SubscriptionDto Subscription
 );
 
+public sealed record SetTenantStatusRequest(bool IsActive);
+
+public sealed record UpdateTenantPlanRequest(string Plan);
+
 public sealed record WrapUpRequest(DateOnly? ServiceDate, bool SaveToHistory = true);
 
 public sealed record DailyWrapUpDto(
@@ -108,8 +112,8 @@ public static class PlanCatalog
 {
     public static (int MaxHistoryDays, bool CanExport, bool WhatsApp) For(PlanCode plan) => plan switch
     {
-        PlanCode.Pro   => (365, true,  true),
-        PlanCode.Basic => (30,  true,  false),
-        _              => (1,   false, false)
+        PlanCode.Pro => (365, true, true),
+        PlanCode.Basic => (30, true, false),
+        _ => (1, false, false)
     };
 }

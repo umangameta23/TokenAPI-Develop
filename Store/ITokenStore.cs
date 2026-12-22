@@ -22,4 +22,5 @@ public interface ITokenStore
     bool includeInactive = false,
     CancellationToken ct = default);
   Task<bool> SetTenantActiveAsync(Guid tenantId, bool isActive, CancellationToken ct = default);
+  Task<bool> UpdatePlanAsync(Guid tenantId, PlanCode plan, CancellationToken ct);
 }
