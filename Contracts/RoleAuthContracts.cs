@@ -7,55 +7,55 @@ public static class PortalRoles
 {
   public const string SuperAdmin = "SUPER_ADMIN";
   public const string TenantAdmin = "TENANT_ADMIN";
-  public const string FrontDesk = "FRONT_DESK";
-  public const string Fulfillment = "FULFILLMENT";
+  public const string Receptionist = "FRONT_DESK";
+  public const string CounterOperator = "COUNTER_OPERATOR";
+  public const string LegacyFulfillment = "FULFILLMENT";
 
   public static readonly HashSet<string> All = new(StringComparer.OrdinalIgnoreCase)
     {
         SuperAdmin,
         TenantAdmin,
-        FrontDesk,
-        Fulfillment
+        Receptionist,
+        CounterOperator,
+        LegacyFulfillment
     };
 
   public static readonly HashSet<string> TenantStaff = new(StringComparer.OrdinalIgnoreCase)
     {
-        FrontDesk,
-        Fulfillment
+        Receptionist,
+        CounterOperator,
+        LegacyFulfillment
     };
+
+  public static string Normalize(string? role)
+  {
+    var r = role?.Trim().ToUpperInvariant() ?? "";
+    return r == LegacyFulfillment ? CounterOperator : r;
+  }
 }
 
 public sealed class NullableGuidEmptyStringConverter : JsonConverter<Guid?>
 {
   public override Guid? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
   {
-    if (reader.TokenType == JsonTokenType.Null)
-      return null;
+    if (reader.TokenType == JsonTokenType.Null) return null;
 
     if (reader.TokenType == JsonTokenType.String)
     {
       var raw = reader.GetString();
-      if (string.IsNullOrWhiteSpace(raw))
-        return null;
-
-      if (Guid.TryParse(raw.Trim(), out var parsed))
-        return parsed;
-
+      if (string.IsNullOrWhiteSpace(raw)) return null;
+      if (Guid.TryParse(raw.Trim(), out var parsed)) return parsed;
       throw new JsonException($"Invalid Guid value: '{raw}'.");
     }
 
-    if (reader.TryGetGuid(out var guid))
-      return guid;
-
+    if (reader.TryGetGuid(out var guid)) return guid;
     throw new JsonException("Expected a Guid or null.");
   }
 
   public override void Write(Utf8JsonWriter writer, Guid? value, JsonSerializerOptions options)
   {
-    if (value.HasValue)
-      writer.WriteStringValue(value.Value);
-    else
-      writer.WriteNullValue();
+    if (value.HasValue) writer.WriteStringValue(value.Value);
+    else writer.WriteNullValue();
   }
 }
 
@@ -77,13 +77,15 @@ public sealed record AuthSessionResponse(
     Guid? TenantId,
     string DisplayName,
     bool CanExport,
+    IReadOnlyList<Guid> AssignedCounterIds,
     DateTimeOffset ExpiresAt);
 
 public sealed record UpsertStaffRequest(
     string Name,
     string Username,
     string Password,
-    string Role, // FRONT_DESK | FULFILLMENT
+    string Role, // FRONT_DESK | COUNTER_OPERATOR
+    IReadOnlyList<Guid>? AssignedCounterIds = null,
     bool IsActive = true);
 
 public sealed record StaffMemberDto(
@@ -93,12 +95,28 @@ public sealed record StaffMemberDto(
     string Username,
     string Role,
     bool CanExport,
-    bool IsActive);
+    bool IsActive,
+    IReadOnlyList<Guid> AssignedCounterIds);
+
+public sealed record ServiceCounterDto(
+    Guid Id,
+    Guid TenantId,
+    string Name,
+    string Code,
+    bool IsActive,
+    int SortOrder);
+
+public sealed record UpsertServiceCounterRequest(
+    string Name,
+    string Code,
+    bool IsActive = true,
+    int SortOrder = 1);
 
 public sealed record ValidateTokenRequest(
     bool IsValidated,
     bool? MarkPaid = null,
-    string? PaymentMethod = null);
+    string? PaymentMethod = null,
+    Guid? CounterId = null);
 
 public sealed record WrapUpExportRow(
     string TokenCode,

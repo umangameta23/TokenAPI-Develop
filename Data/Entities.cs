@@ -21,6 +21,9 @@ public sealed class TenantEntity
   [Column("mode")] public string Mode { get; set; } = "queue_only";
   [Column("plan")] public string Plan { get; set; } = "FREE";
   [Column("is_active")] public bool IsActive { get; set; } = true;
+  [Column("can_export")] public bool CanExport { get; set; } = true;
+  [Column("admin_email")] public string? AdminEmail { get; set; }
+  [Column("admin_mobile")] public string? AdminMobile { get; set; }
 }
 
 [Table("queues")]

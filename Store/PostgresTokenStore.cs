@@ -32,6 +32,10 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
       PostalCode = req.PostalCode?.Trim(),
       CurrencyCode = "INR",
       IsActive = true,
+      Latitude = req.Latitude,
+      Longitude = req.Longitude,
+      AdminEmail = req.AdminEmail?.Trim(),
+      AdminMobile = req.AdminMobile?.Trim(),
       CreatedAt = DateTimeOffset.UtcNow
     });
 

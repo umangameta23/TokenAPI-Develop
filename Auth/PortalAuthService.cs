@@ -11,7 +11,11 @@ public sealed record PortalPrincipal(
     Guid? TenantId,
     string DisplayName,
     bool CanExport,
-    DateTimeOffset ExpiresAt);
+    DateTimeOffset ExpiresAt,
+    IReadOnlyList<Guid>? AssignedCounterIds = null)
+{
+  public IReadOnlyList<Guid> EffectiveCounterIds => AssignedCounterIds ?? Array.Empty<Guid>();
+}
 
 public sealed class PortalAuthService
 {
@@ -56,7 +60,12 @@ public sealed class PortalAuthService
 
   public string IssueToken(PortalPrincipal principal)
   {
-    var payloadJson = JsonSerializer.Serialize(principal);
+    var normalized = principal with
+    {
+      Role = PortalRoles.Normalize(principal.Role),
+      AssignedCounterIds = principal.EffectiveCounterIds
+    };
+    var payloadJson = JsonSerializer.Serialize(normalized);
     var payloadB64 = Base64UrlEncode(Encoding.UTF8.GetBytes(payloadJson));
     var sig = ComputeHmac(payloadB64);
     return $"{payloadB64}.{sig}";
@@ -90,7 +99,11 @@ public sealed class PortalAuthService
       if (parsed is null || parsed.ExpiresAt <= DateTimeOffset.UtcNow)
         return false;
 
-      principal = parsed;
+      principal = parsed with
+      {
+        Role = PortalRoles.Normalize(parsed.Role),
+        AssignedCounterIds = parsed.EffectiveCounterIds
+      };
       return true;
     }
     catch

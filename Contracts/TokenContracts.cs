@@ -75,7 +75,10 @@ public sealed record EnrollTenantRequest(
     string? City = null,
     string? PostalCode = null,
     double? Latitude = null,
-    double? Longitude = null
+    double? Longitude = null,
+    bool CanExport = true,
+    string? AdminEmail = null,
+    string? AdminMobile = null
 );
 
 public sealed record EnrollTenantResponse(
@@ -89,7 +92,6 @@ public sealed record EnrollTenantResponse(
 public sealed record SetTenantStatusRequest(bool IsActive);
 
 public sealed record UpdateTenantPlanRequest(string Plan);
-
 
 public sealed record DailyWrapUpDto(
     Guid TenantId,
