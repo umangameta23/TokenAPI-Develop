@@ -53,6 +53,34 @@ public sealed class TokenEntity
   [Column("service_date")] public DateOnly ServiceDate { get; set; }
   [Column("created_at")] public DateTimeOffset CreatedAt { get; set; }
   public List<TokenItemEntity> Items { get; set; } = [];
+  [Column("is_validated")]
+  public bool IsValidated { get; set; }
+
+  [Column("validated_at")]
+  public DateTimeOffset? ValidatedAt { get; set; }
+
+  [Column("payment_method")]
+  public string? PaymentMethod { get; set; }
+
+  [Column("counter_id")]
+  public Guid? CounterId { get; set; }
+
+  [Column("created_by_user_id")]
+  public Guid? CreatedByUserId { get; set; }
+
+  [Column("assigned_user_id")]
+  public Guid? AssignedUserId { get; set; }
+
+  [Column("assigned_by_user_id")]
+  public Guid? AssignedByUserId { get; set; }
+
+  [Column("assigned_by_name")]
+  public string? AssignedByName { get; set; }
+
+  [Column("assigned_at")]
+  public DateTimeOffset? AssignedAt { get; set; }
+
+
 }
 
 [Table("token_items")]

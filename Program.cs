@@ -136,6 +136,7 @@ app.MapPost("/api/auth/register-super-admin", async (
   return Results.Created("/api/auth/me", new
   {
     Token = token,
+    UserId = userId,
     Role = PortalRoles.SuperAdmin,
     TenantId = (Guid?)null,
     DisplayName = displayName,
@@ -225,7 +226,6 @@ app.MapPost("/api/auth/login", async (
     }
     catch (PostgresException)
     {
-      // Safe fallback before migration adds must_change_password
       mustChangePassword = false;
     }
   }
@@ -251,6 +251,7 @@ app.MapPost("/api/auth/login", async (
   return Results.Ok(new
   {
     Token = token,
+    UserId = userId,
     Role = role,
     TenantId = tenantId,
     DisplayName = displayName,
@@ -495,7 +496,6 @@ app.MapPost("/api/auth/change-password", async (
   return Results.Ok(new { message = "Password changed." });
 });
 
-// Persist / seed enrolled Tenant Admin credentials + contact details for login & reset
 app.MapPost("/api/tenants/{tenantId:guid}/admin-account", async (
     Guid tenantId,
     EnrollTenantAdminRequest req,
@@ -605,7 +605,7 @@ app.MapGet("/api/tenants/{tenantId:guid}/staff", async (
     PortalAuthService auth,
     CancellationToken ct) =>
 {
-  if (!TryAuthorize(ctx, auth, out _, tenantId, PortalRoles.SuperAdmin, PortalRoles.TenantAdmin))
+  if (!TryAuthorize(ctx, auth, out _, tenantId, PortalRoles.SuperAdmin, PortalRoles.TenantAdmin, PortalRoles.Receptionist))
     return Results.Unauthorized();
   if (dataSource is null)
     return Results.Ok(Array.Empty<StaffMemberDto>());
@@ -831,7 +831,10 @@ app.MapGet("/api/tenants/{tenantId:guid}/tokens/scoped", async (
               SELECT id FROM public.tokens
               WHERE tenant_id = @tenantId
                 AND is_paid = true
-                AND counter_id IS NULL
+                AND (
+                  assigned_user_id = @userId
+                  OR (assigned_user_id IS NULL AND counter_id IS NULL)
+                )
               """;
     }
     else
@@ -840,11 +843,15 @@ app.MapGet("/api/tenants/{tenantId:guid}/tokens/scoped", async (
               SELECT id FROM public.tokens
               WHERE tenant_id = @tenantId
                 AND is_paid = true
-                AND (counter_id = ANY(@counterIds) OR counter_id IS NULL)
+                AND (
+                  assigned_user_id = @userId
+                  OR (assigned_user_id IS NULL AND (counter_id = ANY(@counterIds) OR counter_id IS NULL))
+                )
               """;
       cmd.Parameters.AddWithValue("counterIds", principal.EffectiveCounterIds.ToArray());
     }
     cmd.Parameters.AddWithValue("tenantId", tenantId);
+    cmd.Parameters.AddWithValue("userId", principal.UserId);
     await using var r = await cmd.ExecuteReaderAsync(ct);
     while (await r.ReadAsync(ct)) allowedIds.Add(r.GetGuid(0));
   }
@@ -900,6 +907,7 @@ app.MapPatch("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/status", async 
     PortalAuthService auth,
     ITokenStore store,
     IHubContext<TokenHub> hub,
+    NpgsqlDataSource? dataSource,
     CancellationToken ct) =>
 {
   var normalizedStatus = (req.Status ?? string.Empty).Trim().ToUpperInvariant();
@@ -923,21 +931,21 @@ app.MapPatch("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/status", async 
   var updated = await store.UpdateStatusAsync(tenantId, tokenId, req, ct);
   if (updated is null) return Results.NotFound();
 
-  await hub.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", updated, ct);
+  await BroadcastTokenUpdatedAsync(hub, tenantId, dataSource, updated, ct);
   return Results.Ok(updated);
 });
 
 app.MapPost("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/validate", async (
     Guid tenantId,
     Guid tokenId,
-    ValidateTokenRequest req,
+    ValidateTokenRequestEx req,
     HttpContext ctx,
     NpgsqlDataSource? dataSource,
     PortalAuthService auth,
     IHubContext<TokenHub> hubContext,
     CancellationToken ct) =>
 {
-  if (!TryAuthorize(ctx, auth, out _, tenantId,
+  if (!TryAuthorize(ctx, auth, out var principal, tenantId,
       PortalRoles.SuperAdmin, PortalRoles.TenantAdmin, PortalRoles.Receptionist))
     return Results.Unauthorized();
   if (dataSource is null)
@@ -956,14 +964,35 @@ app.MapPost("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/validate", async
             validated_at = CASE WHEN @isValidated THEN now() ELSE NULL END,
             is_paid = CASE WHEN @markPaid = true THEN true ELSE is_paid END,
             payment_method = CASE WHEN @markPaid = true THEN COALESCE(@paymentMethod, payment_method) ELSE payment_method END,
-            counter_id = COALESCE(@counterId, counter_id)
+            counter_id = COALESCE(@counterId, counter_id),
+            assigned_user_id = CASE
+                WHEN @isValidated THEN COALESCE(@assignedUserId, assigned_user_id)
+                ELSE assigned_user_id
+            END,
+            assigned_by_user_id = CASE
+                WHEN @isValidated AND @assignedUserId IS NOT NULL THEN @assignedByUserId
+                ELSE assigned_by_user_id
+            END,
+            assigned_by_name = CASE
+                WHEN @isValidated AND @assignedUserId IS NOT NULL THEN @assignedByName
+                ELSE assigned_by_name
+            END,
+            assigned_at = CASE
+                WHEN @isValidated AND @assignedUserId IS NOT NULL THEN now()
+                ELSE assigned_at
+            END
         WHERE id = @tokenId AND tenant_id = @tenantId
-        RETURNING id, tenant_id, token_code, status, is_paid, is_validated, validated_at, payment_method, total_minor, service_date, counter_id
+        RETURNING id, tenant_id, token_code, status, is_paid, is_validated, validated_at,
+                  payment_method, total_minor, service_date, counter_id,
+                  assigned_user_id, assigned_by_user_id, assigned_by_name, assigned_at
         """;
   cmd.Parameters.AddWithValue("isValidated", req.IsValidated);
   cmd.Parameters.AddWithValue("markPaid", shouldMarkPaid);
   cmd.Parameters.AddWithValue("paymentMethod", (object?)normalizedPaymentMethod ?? DBNull.Value);
   cmd.Parameters.AddWithValue("counterId", (object?)req.CounterId ?? DBNull.Value);
+  cmd.Parameters.AddWithValue("assignedUserId", (object?)req.AssignedUserId ?? DBNull.Value);
+  cmd.Parameters.AddWithValue("assignedByUserId", principal.UserId);
+  cmd.Parameters.AddWithValue("assignedByName", (object?)principal.DisplayName ?? DBNull.Value);
   cmd.Parameters.AddWithValue("tokenId", tokenId);
   cmd.Parameters.AddWithValue("tenantId", tenantId);
 
@@ -998,10 +1027,14 @@ app.MapPost("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/validate", async
     PaymentMethod = paymentMethodValue,
     TotalMinor = totalMinorValue,
     ServiceDate = serviceDateValue,
-    CounterId = r.IsDBNull(10) ? (Guid?)null : r.GetGuid(10)
+    CounterId = r.IsDBNull(10) ? (Guid?)null : r.GetGuid(10),
+    AssignedUserId = r.IsDBNull(11) ? (Guid?)null : r.GetGuid(11),
+    AssignedByUserId = r.IsDBNull(12) ? (Guid?)null : r.GetGuid(12),
+    AssignedByName = r.IsDBNull(13) ? null : r.GetString(13),
+    AssignedAt = r.IsDBNull(14) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(14)
   };
 
-  await hubContext.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", payload, ct);
+  await BroadcastTokenUpdatedAsync(hubContext, tenantId, dataSource, payload, ct);
   return Results.Ok(payload);
 });
 
@@ -1013,17 +1046,17 @@ app.MapPatch("/api/tenants/{tenantId:guid}/tokens/{tokenId:guid}/payment", async
     PortalAuthService auth,
     ITokenStore store,
     IHubContext<TokenHub> hubContext,
+    NpgsqlDataSource? dataSource,
     CancellationToken ct) =>
 {
-  if (ctx.Request.Headers.Authorization.Count > 0 &&
-      !TryAuthorize(ctx, auth, out _, tenantId,
-          PortalRoles.SuperAdmin, PortalRoles.TenantAdmin, PortalRoles.Receptionist))
+  if (!TryAuthorize(ctx, auth, out _, tenantId,
+      PortalRoles.SuperAdmin, PortalRoles.TenantAdmin, PortalRoles.Receptionist))
     return Results.Unauthorized();
 
   var updated = await store.SetTokenPaymentAsync(tenantId, tokenId, request.IsPaid, ct);
   if (updated is null) return Results.NotFound();
 
-  await hubContext.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", updated, ct);
+  await BroadcastTokenUpdatedAsync(hubContext, tenantId, dataSource, updated, ct);
   return Results.Ok(updated);
 });
 
@@ -1186,6 +1219,38 @@ app.MapPost("/api/tenants/{tenantId:guid}/wrap-up", async (
   });
 });
 
+app.MapPatch("/api/tenants/{tenantId:guid}/open", async (
+    Guid tenantId,
+    SetTenantOpenRequest req,
+    NpgsqlDataSource dataSource,
+    HttpContext ctx,
+    PortalAuthService auth,
+    CancellationToken ct) =>
+{
+  if (!TryAuthorize(ctx, auth, out _, tenantId, PortalRoles.SuperAdmin, PortalRoles.TenantAdmin))
+    return Results.Unauthorized();
+
+  await using var cmd = dataSource.CreateCommand("""
+        UPDATE public.tenants
+        SET is_open = @isOpen
+        WHERE id = @tenantId
+        RETURNING id, is_active, is_open;
+    """);
+  cmd.Parameters.AddWithValue("tenantId", tenantId);
+  cmd.Parameters.AddWithValue("isOpen", req.IsOpen);
+
+  await using var reader = await cmd.ExecuteReaderAsync(ct);
+  if (!await reader.ReadAsync(ct))
+    return Results.NotFound();
+
+  return Results.Ok(new
+  {
+    id = reader.GetGuid(0),
+    isActive = reader.GetBoolean(1),
+    isOpen = reader.GetBoolean(2)
+  });
+});
+
 app.Run();
 
 static async Task UpsertTenantAdminOnEnrollmentAsync(
@@ -1285,6 +1350,22 @@ static bool TryAuthorize(
   return true;
 }
 
+static async Task BroadcastTokenUpdatedAsync(
+    IHubContext<TokenHub> hub,
+    Guid tenantId,
+    NpgsqlDataSource? dataSource,
+    object fallback,
+    CancellationToken ct)
+{
+  if (dataSource is null)
+  {
+    await hub.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", fallback, ct);
+    return;
+  }
+
+  await hub.Clients.Group($"tenant:{tenantId}").SendAsync("TokenUpdated", fallback, ct);
+}
+
 record RequestPasswordResetRequest(string Username, string Email, string MobileNumber);
 record ResetPasswordRequest(string Username, string Otp, string NewPassword);
 record ChangePasswordRequest(string CurrentPassword, string NewPassword);
@@ -1295,3 +1376,10 @@ record EnrollTenantAdminRequest(
     string? Email,
     string? MobileNumber,
     bool? MustChangePassword);
+record SetTenantOpenRequest(bool IsOpen);
+record ValidateTokenRequestEx(
+    bool IsValidated,
+    bool? MarkPaid = null,
+    string? PaymentMethod = null,
+    Guid? CounterId = null,
+    Guid? AssignedUserId = null);

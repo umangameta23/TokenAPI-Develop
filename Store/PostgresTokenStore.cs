@@ -137,6 +137,7 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
       TokenCode = $"{queue.Prefix}-{seq:000}",
       Status = "WAITING",
       IsPaid = false,
+      IsValidated = false,
       CustomerName = req.CustomerName,
       CustomerPhoneE164 = req.CustomerPhoneE164,
       MetadataJson = JsonSerializer.Serialize(req.Metadata ?? []),
@@ -157,11 +158,7 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
     db.Tokens.Add(entity);
     await db.SaveChangesAsync(ct);
 
-    return new TokenDto(
-         entity.Id, entity.TenantId, entity.QueueId, req.StationId,
-         entity.TokenCode, entity.Status, entity.CustomerName, entity.CustomerPhoneE164,
-         req.Metadata ?? [], items, subtotal, subtotal, entity.ServiceDate, entity.CreatedAt,
-         entity.IsPaid);
+    return MapTokenDto(entity, req.StationId);
   }
 
   public async Task<IReadOnlyList<TokenDto>> GetTokensAsync(Guid tenantId, CancellationToken ct = default)
@@ -172,15 +169,7 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
         .OrderBy(t => t.CreatedAt)
         .ToListAsync(ct);
 
-    return rows.Select(t =>
-    {
-      var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(t.MetadataJson) ?? [];
-      var items = t.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
-      return new TokenDto(
-          t.Id, t.TenantId, t.QueueId, null, t.TokenCode, t.Status,
-          t.CustomerName, t.CustomerPhoneE164, meta, items, t.TotalMinor, t.TotalMinor,
-          t.ServiceDate, t.CreatedAt, t.IsPaid);
-    }).ToArray();
+    return rows.Select(t => MapTokenDto(t)).ToArray();
   }
 
   public async Task<TokenDto?> UpdateStatusAsync(Guid tenantId, Guid tokenId, UpdateTokenStatusRequest req, CancellationToken ct = default)
@@ -190,16 +179,11 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
     if (entity is null) return null;
 
     entity.Status = req.Status.ToUpperInvariant();
+    if (req.CounterId.HasValue)
+      entity.CounterId = req.CounterId.Value;
+
     await db.SaveChangesAsync(ct);
-
-    var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(entity.MetadataJson) ?? [];
-    var items = entity.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
-
-    return new TokenDto(
-        entity.Id, entity.TenantId, entity.QueueId, req.StationId, entity.TokenCode,
-        entity.Status, entity.CustomerName, entity.CustomerPhoneE164, meta, items,
-        entity.TotalMinor, entity.TotalMinor, entity.ServiceDate, entity.CreatedAt,
-        entity.IsPaid);
+    return MapTokenDto(entity, req.StationId);
   }
 
   public async Task<TokenDto?> SetTokenPaymentAsync(Guid tenantId, Guid tokenId, bool isPaid, CancellationToken ct = default)
@@ -210,15 +194,39 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
 
     entity.IsPaid = isPaid;
     await db.SaveChangesAsync(ct);
+    return MapTokenDto(entity);
+  }
 
-    var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(entity.MetadataJson) ?? [];
-    var items = entity.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
+  private static TokenDto MapTokenDto(TokenEntity t, Guid? stationId = null)
+  {
+    var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(t.MetadataJson) ?? [];
+    var items = t.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
 
     return new TokenDto(
-        entity.Id, entity.TenantId, entity.QueueId, null, entity.TokenCode,
-        entity.Status, entity.CustomerName, entity.CustomerPhoneE164, meta, items,
-        entity.TotalMinor, entity.TotalMinor, entity.ServiceDate, entity.CreatedAt,
-        entity.IsPaid);
+        t.Id,
+        t.TenantId,
+        t.QueueId,
+        stationId,
+        t.TokenCode,
+        t.Status,
+        t.CustomerName,
+        t.CustomerPhoneE164,
+        meta,
+        items,
+        t.TotalMinor,
+        t.TotalMinor,
+        t.ServiceDate,
+        t.CreatedAt,
+        t.IsPaid,
+        t.CounterId,
+        t.CreatedByUserId,
+        t.AssignedUserId,
+        t.AssignedByUserId,
+        t.AssignedByName,
+        t.AssignedAt,
+        t.IsValidated,
+        t.ValidatedAt,
+        t.PaymentMethod);
   }
 
   public async Task ResetSequenceAsync(Guid tenantId, string serviceDate, CancellationToken ct = default)

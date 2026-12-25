@@ -30,9 +30,9 @@ public sealed record CreateTokenRequest(
 );
 
 public sealed record UpdateTokenStatusRequest(
-    string Status, // "WAITING" | "CALLED" | "SERVING" | "DONE" | "CANCELLED"
-    Guid? StationId
-);
+    string Status,
+    Guid? StationId = null,
+    Guid? CounterId = null);
 
 public sealed record TokenDto(
     Guid Id,
@@ -49,7 +49,16 @@ public sealed record TokenDto(
     long TotalMinor,
     DateOnly ServiceDate,
     DateTimeOffset CreatedAt,
-    bool IsPaid = false
+    bool IsPaid = false,
+    Guid? CounterId = null,
+    Guid? CreatedByUserId = null,
+    Guid? AssignedUserId = null,
+    Guid? AssignedByUserId = null,
+    string? AssignedByName = null,
+    DateTimeOffset? AssignedAt = null,
+    bool IsValidated = false,
+    DateTimeOffset? ValidatedAt = null,
+    string? PaymentMethod = null
 );
 
 public sealed record SubscriptionDto(
