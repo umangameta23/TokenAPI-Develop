@@ -11,6 +11,7 @@ public sealed class TokenFlowDbContext(DbContextOptions<TokenFlowDbContext> opti
   public DbSet<TenantSubscriptionEntity> TenantSubscriptions => Set<TenantSubscriptionEntity>();
   public DbSet<DailyWrapUpEntity> DailyWrapUps => Set<DailyWrapUpEntity>();
   public DbSet<TenantCatalogItemEntity> TenantCatalogItems => Set<TenantCatalogItemEntity>();
+  public DbSet<TenantTokenSequenceEntity> TenantTokenSequences => Set<TenantTokenSequenceEntity>();
 
   protected override void OnModelCreating(ModelBuilder modelBuilder)
   {
@@ -23,5 +24,11 @@ public sealed class TokenFlowDbContext(DbContextOptions<TokenFlowDbContext> opti
     modelBuilder.Entity<DailyWrapUpEntity>()
         .HasIndex(w => new { w.TenantId, w.ServiceDate })
         .IsUnique();
+
+    modelBuilder.Entity<TenantTokenSequenceEntity>()
+        .HasKey(s => new { s.TenantId, s.ServiceDate });
+
+    modelBuilder.Entity<TenantCatalogItemEntity>()
+        .HasIndex(c => new { c.TenantId, c.SortOrder });
   }
 }

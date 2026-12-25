@@ -30,9 +30,9 @@ public sealed record CreateTokenRequest(
 );
 
 public sealed record UpdateTokenStatusRequest(
-    string Status, // "WAITING" | "CALLED" | "SERVING" | "DONE" | "CANCELLED"
-    Guid? StationId
-);
+    string Status,
+    Guid? StationId = null,
+    Guid? CounterId = null);
 
 public sealed record TokenDto(
     Guid Id,
@@ -48,7 +48,17 @@ public sealed record TokenDto(
     long SubtotalMinor,
     long TotalMinor,
     DateOnly ServiceDate,
-    DateTimeOffset CreatedAt
+    DateTimeOffset CreatedAt,
+    bool IsPaid = false,
+    Guid? CounterId = null,
+    Guid? CreatedByUserId = null,
+    Guid? AssignedUserId = null,
+    Guid? AssignedByUserId = null,
+    string? AssignedByName = null,
+    DateTimeOffset? AssignedAt = null,
+    bool IsValidated = false,
+    DateTimeOffset? ValidatedAt = null,
+    string? PaymentMethod = null
 );
 
 public sealed record SubscriptionDto(
@@ -74,7 +84,10 @@ public sealed record EnrollTenantRequest(
     string? City = null,
     string? PostalCode = null,
     double? Latitude = null,
-    double? Longitude = null
+    double? Longitude = null,
+    bool CanExport = true,
+    string? AdminEmail = null,
+    string? AdminMobile = null
 );
 
 public sealed record EnrollTenantResponse(
@@ -88,8 +101,6 @@ public sealed record EnrollTenantResponse(
 public sealed record SetTenantStatusRequest(bool IsActive);
 
 public sealed record UpdateTenantPlanRequest(string Plan);
-
-public sealed record WrapUpRequest(DateOnly? ServiceDate, bool SaveToHistory = true);
 
 public sealed record DailyWrapUpDto(
     Guid TenantId,
@@ -117,3 +128,6 @@ public static class PlanCatalog
         _ => (1, false, false)
     };
 }
+
+public sealed record SetTokenPaymentRequest(bool IsPaid);
+public sealed record ResetTokenSequenceRequest(string? ServiceDate);
