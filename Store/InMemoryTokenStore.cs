@@ -297,4 +297,33 @@ public sealed class InMemoryTokenStore : ITokenStore
 
         return Task.FromResult(true);
     }
+
+    public Task<CatalogItemDto?> UpdateCatalogItemAsync(
+        Guid tenantId,
+        Guid itemId,
+        UpdateCatalogItemRequest req,
+        CancellationToken ct = default)
+    {
+        if (!_catalogByTenant.TryGetValue(tenantId, out var list))
+            return Task.FromResult<CatalogItemDto?>(null);
+
+        lock (list)
+        {
+            var idx = list.FindIndex(x => x.Id == itemId);
+            if (idx < 0)
+                return Task.FromResult<CatalogItemDto?>(null);
+
+            var current = list[idx];
+            var updated = current with
+            {
+                Name = req.Name.Trim(),
+                Category = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim(),
+                UnitPriceMinor = Math.Max(0, req.UnitPriceMinor),
+                IsActive = req.IsActive ?? current.IsActive
+            };
+
+            list[idx] = updated;
+            return Task.FromResult<CatalogItemDto?>(updated);
+        }
+    }
 }

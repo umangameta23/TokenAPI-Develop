@@ -80,7 +80,6 @@ public sealed class TokenEntity
   [Column("assigned_at")]
   public DateTimeOffset? AssignedAt { get; set; }
 
-
 }
 
 [Table("token_items")]
@@ -92,6 +91,7 @@ public sealed class TokenItemEntity
   [Column("item_name")] public string ItemName { get; set; } = string.Empty;
   [Column("quantity")] public int Quantity { get; set; }
   [Column("unit_price_minor")] public long UnitPriceMinor { get; set; }
+  [Column("notes")] public string? Notes { get; set; }
 }
 
 [Table("tenant_subscriptions")]

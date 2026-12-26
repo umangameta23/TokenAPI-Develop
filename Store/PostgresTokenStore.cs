@@ -126,7 +126,7 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
     }
 
     var items = req.Items ?? [];
-    var subtotal = items.Sum(i => i.UnitPriceMinor * Math.Max(1, i.Quantity));
+    var subtotal = items.Sum(i => Math.Max(0L, i.UnitPriceMinor) * Math.Max(1, i.Quantity));
     var tokenId = Guid.NewGuid();
 
     var entity = new TokenEntity
@@ -138,9 +138,9 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
       Status = "WAITING",
       IsPaid = false,
       IsValidated = false,
-      CustomerName = req.CustomerName,
-      CustomerPhoneE164 = req.CustomerPhoneE164,
-      MetadataJson = JsonSerializer.Serialize(req.Metadata ?? []),
+      CustomerName = req.CustomerName.Trim(),
+      CustomerPhoneE164 = req.CustomerPhoneE164?.Trim(),
+      MetadataJson = JsonSerializer.Serialize(req.Metadata ?? new Dictionary<string, object?>()),
       TotalMinor = subtotal,
       ServiceDate = today,
       CreatedAt = now,
@@ -151,7 +151,8 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
         TenantId = queue.TenantId,
         ItemName = i.ItemName,
         Quantity = Math.Max(1, i.Quantity),
-        UnitPriceMinor = i.UnitPriceMinor
+        UnitPriceMinor = Math.Max(0L, i.UnitPriceMinor),
+        Notes = string.IsNullOrWhiteSpace(i.Notes) ? null : i.Notes.Trim()
       }).ToList()
     };
 
@@ -199,8 +200,22 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
 
   private static TokenDto MapTokenDto(TokenEntity t, Guid? stationId = null)
   {
-    var meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(t.MetadataJson) ?? [];
-    var items = t.Items.Select(i => new TokenItemInput(null, i.ItemName, i.Quantity, i.UnitPriceMinor)).ToArray();
+    Dictionary<string, object?> meta;
+    try
+    {
+      meta = JsonSerializer.Deserialize<Dictionary<string, object?>>(t.MetadataJson) ?? [];
+    }
+    catch (JsonException)
+    {
+      meta = [];
+    }
+
+    var items = t.Items.Select(i => new TokenItemInput(
+        null,
+        i.ItemName,
+        i.Quantity,
+        i.UnitPriceMinor,
+        i.Notes)).ToArray();
 
     return new TokenDto(
         t.Id,
@@ -318,6 +333,29 @@ public sealed class PostgresTokenStore(TokenFlowDbContext db) : ITokenStore
     };
 
     db.TenantCatalogItems.Add(entity);
+    await db.SaveChangesAsync(ct);
+
+    return new CatalogItemDto(
+        entity.Id, entity.TenantId, entity.SkuCode, entity.Name,
+        entity.Category, entity.UnitPriceMinor, entity.IsActive, entity.SortOrder);
+  }
+
+  public async Task<CatalogItemDto?> UpdateCatalogItemAsync(
+      Guid tenantId,
+      Guid itemId,
+      UpdateCatalogItemRequest req,
+      CancellationToken ct = default)
+  {
+    var entity = await db.TenantCatalogItems
+        .FirstOrDefaultAsync(x => x.TenantId == tenantId && x.Id == itemId, ct);
+    if (entity is null) return null;
+
+    entity.Name = req.Name.Trim();
+    entity.Category = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim();
+    entity.UnitPriceMinor = Math.Max(0, req.UnitPriceMinor);
+    if (req.IsActive.HasValue)
+      entity.IsActive = req.IsActive.Value;
+
     await db.SaveChangesAsync(ct);
 
     return new CatalogItemDto(

@@ -65,6 +65,134 @@ app.MapGet("/health", () => Results.Ok(new { status = "ok", utc = DateTimeOffset
 app.MapTenantEndpoints();
 
 // ---------------------------------------------------------------------------
+// Super Admin Tenant Edit (metadata + optional admin contact/login ID)
+// ---------------------------------------------------------------------------
+
+app.MapPut("/api/tenants/{id:guid}", async (
+    Guid id,
+    UpdateTenantRequest req,
+    HttpContext ctx,
+    PortalAuthService auth,
+    NpgsqlDataSource? dataSource,
+    CancellationToken ct) =>
+{
+  if (!TryAuthorize(ctx, auth, out _, null, PortalRoles.SuperAdmin))
+    return Results.Unauthorized();
+  if (dataSource is null)
+    return Results.Json(new { message = "Tenant update requires Postgres." }, statusCode: 501);
+
+  if (string.IsNullOrWhiteSpace(req.Name))
+    return Results.BadRequest(new { message = "Name is required." });
+
+  var trimmedName = req.Name.Trim();
+  var trimmedBillingName = string.IsNullOrWhiteSpace(req.BillingName) ? trimmedName : req.BillingName.Trim();
+  var trimmedCity = string.IsNullOrWhiteSpace(req.City) ? null : req.City.Trim();
+  var trimmedPostalCode = string.IsNullOrWhiteSpace(req.PostalCode) ? null : req.PostalCode.Trim();
+  var trimmedHandoff = string.IsNullOrWhiteSpace(req.HandoffTarget) ? null : req.HandoffTarget.Trim();
+  var trimmedAdminEmail = string.IsNullOrWhiteSpace(req.AdminEmail) ? null : req.AdminEmail.Trim().ToLowerInvariant();
+  var trimmedAdminMobile = string.IsNullOrWhiteSpace(req.AdminMobile) ? null : req.AdminMobile.Trim();
+  var trimmedAdminUsername = string.IsNullOrWhiteSpace(req.AdminUsername) ? null : req.AdminUsername.Trim();
+
+  await using var conn = await dataSource.OpenConnectionAsync(ct);
+  await using var tx = await conn.BeginTransactionAsync(ct);
+
+  var updated = false;
+  await using (var cmd = conn.CreateCommand())
+  {
+    cmd.Transaction = tx;
+    cmd.CommandText = """
+            UPDATE public.tenants
+            SET name = @name,
+                billing_name = @billingName,
+                city = @city,
+                postal_code = @postalCode,
+                handoff_target = COALESCE(@handoffTarget, handoff_target),
+                admin_email = COALESCE(@adminEmail, admin_email),
+                admin_mobile = COALESCE(@adminMobile, admin_mobile)
+            WHERE id = @id
+            """;
+    cmd.Parameters.AddWithValue("id", id);
+    cmd.Parameters.AddWithValue("name", trimmedName);
+    cmd.Parameters.AddWithValue("billingName", trimmedBillingName);
+    cmd.Parameters.AddWithValue("city", (object?)trimmedCity ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("postalCode", (object?)trimmedPostalCode ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("handoffTarget", (object?)trimmedHandoff ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("adminEmail", (object?)trimmedAdminEmail ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("adminMobile", (object?)trimmedAdminMobile ?? DBNull.Value);
+
+    try
+    {
+      updated = await cmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+    catch (PostgresException)
+    {
+      // Fallback if billing_name/admin_email/admin_mobile columns are not yet migrated
+      await using var fallbackCmd = conn.CreateCommand();
+      fallbackCmd.Transaction = tx;
+      fallbackCmd.CommandText = """
+              UPDATE public.tenants
+              SET name = @name,
+                  city = @city,
+                  postal_code = @postalCode,
+                  handoff_target = COALESCE(@handoffTarget, handoff_target)
+              WHERE id = @id
+              """;
+      fallbackCmd.Parameters.AddWithValue("id", id);
+      fallbackCmd.Parameters.AddWithValue("name", trimmedName);
+      fallbackCmd.Parameters.AddWithValue("city", (object?)trimmedCity ?? DBNull.Value);
+      fallbackCmd.Parameters.AddWithValue("postalCode", (object?)trimmedPostalCode ?? DBNull.Value);
+      fallbackCmd.Parameters.AddWithValue("handoffTarget", (object?)trimmedHandoff ?? DBNull.Value);
+      updated = await fallbackCmd.ExecuteNonQueryAsync(ct) > 0;
+    }
+  }
+
+  if (!updated)
+    return Results.NotFound();
+
+  if (trimmedAdminUsername is not null || trimmedAdminEmail is not null || trimmedAdminMobile is not null)
+  {
+    await using var adminCmd = conn.CreateCommand();
+    adminCmd.Transaction = tx;
+    adminCmd.CommandText = """
+            UPDATE public.portal_users
+            SET username = COALESCE(@username, username),
+                email = COALESCE(@email, email),
+                mobile_number = COALESCE(@mobile, mobile_number)
+            WHERE tenant_id = @tenantId
+              AND upper(role) = 'TENANT_ADMIN'
+            """;
+    adminCmd.Parameters.AddWithValue("tenantId", id);
+    adminCmd.Parameters.AddWithValue("username", (object?)trimmedAdminUsername ?? DBNull.Value);
+    adminCmd.Parameters.AddWithValue("email", (object?)trimmedAdminEmail ?? DBNull.Value);
+    adminCmd.Parameters.AddWithValue("mobile", (object?)trimmedAdminMobile ?? DBNull.Value);
+
+    try
+    {
+      await adminCmd.ExecuteNonQueryAsync(ct);
+    }
+    catch (PostgresException)
+    {
+      // Keep tenant update intact if optional columns aren't present yet
+    }
+  }
+
+  await tx.CommitAsync(ct);
+
+  return Results.Ok(new
+  {
+    id,
+    name = trimmedName,
+    billingName = trimmedBillingName,
+    city = trimmedCity,
+    postalCode = trimmedPostalCode,
+    handoffTarget = trimmedHandoff,
+    adminUsername = trimmedAdminUsername,
+    adminEmail = trimmedAdminEmail,
+    adminMobile = trimmedAdminMobile
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Auth, Bootstrap, Password Recovery & Role-Based Staff / Counter Management
 // ---------------------------------------------------------------------------
 
@@ -1111,6 +1239,95 @@ app.MapPost("/api/tenants/{tenantId:guid}/catalog", async (
 
   var created = await store.AddCatalogItemAsync(tenantId, req, ct);
   return Results.Created($"/api/tenants/{tenantId}/catalog/{created.Id}", created);
+});
+
+app.MapPut("/api/tenants/{tenantId:guid}/catalog/{itemId:guid}", async (
+    Guid tenantId,
+    Guid itemId,
+    UpdateCatalogItemRequest req,
+    HttpContext ctx,
+    PortalAuthService auth,
+    NpgsqlDataSource? dataSource,
+    CancellationToken ct) =>
+{
+  if (!TryAuthorize(ctx, auth, out _, tenantId, PortalRoles.SuperAdmin, PortalRoles.TenantAdmin))
+    return Results.Unauthorized();
+  if (dataSource is null)
+    return Results.Json(new { message = "Catalog update requires Postgres." }, statusCode: 501);
+
+  if (string.IsNullOrWhiteSpace(req.Name))
+    return Results.BadRequest(new { message = "Name is required." });
+
+  var trimmedName = req.Name.Trim();
+  var trimmedCategory = string.IsNullOrWhiteSpace(req.Category) ? null : req.Category.Trim();
+  var priceMinor = Math.Max(0L, req.UnitPriceMinor);
+
+  await using var conn = await dataSource.OpenConnectionAsync(ct);
+
+  try
+  {
+    await using var cmd = conn.CreateCommand();
+    cmd.CommandText = """
+            UPDATE public.tenant_catalog_items
+            SET name = @name,
+                category = @category,
+                unit_price_minor = @priceMinor,
+                is_active = COALESCE(@isActive, is_active)
+            WHERE id = @itemId AND tenant_id = @tenantId
+            RETURNING id, tenant_id, name, category, unit_price_minor, is_active
+            """;
+    cmd.Parameters.AddWithValue("itemId", itemId);
+    cmd.Parameters.AddWithValue("tenantId", tenantId);
+    cmd.Parameters.AddWithValue("name", trimmedName);
+    cmd.Parameters.AddWithValue("category", (object?)trimmedCategory ?? DBNull.Value);
+    cmd.Parameters.AddWithValue("priceMinor", priceMinor);
+    cmd.Parameters.AddWithValue("isActive", (object?)req.IsActive ?? DBNull.Value);
+
+    await using var r = await cmd.ExecuteReaderAsync(ct);
+    if (!await r.ReadAsync(ct)) return Results.NotFound();
+
+    return Results.Ok(new
+    {
+      id = r.GetGuid(0),
+      tenantId = r.GetGuid(1),
+      name = r.GetString(2),
+      category = r.IsDBNull(3) ? null : r.GetString(3),
+      unitPriceMinor = Convert.ToInt64(r.GetValue(4)),
+      isActive = r.GetBoolean(5)
+    });
+  }
+  catch (PostgresException)
+  {
+    await using var fallbackCmd = conn.CreateCommand();
+    fallbackCmd.CommandText = """
+            UPDATE public.catalog_items
+            SET name = @name,
+                category = @category,
+                price_minor = @priceMinor,
+                is_active = COALESCE(@isActive, is_active)
+            WHERE id = @itemId AND tenant_id = @tenantId
+            RETURNING id, tenant_id, name, category, price_minor, is_active
+            """;
+    fallbackCmd.Parameters.AddWithValue("itemId", itemId);
+    fallbackCmd.Parameters.AddWithValue("tenantId", tenantId);
+    fallbackCmd.Parameters.AddWithValue("name", trimmedName);
+    fallbackCmd.Parameters.AddWithValue("category", (object?)trimmedCategory ?? DBNull.Value);
+    fallbackCmd.Parameters.AddWithValue("priceMinor", priceMinor);
+    fallbackCmd.Parameters.AddWithValue("isActive", (object?)req.IsActive ?? DBNull.Value);
+
+    await using var r = await fallbackCmd.ExecuteReaderAsync(ct);
+    if (!await r.ReadAsync(ct)) return Results.NotFound();
+
+    return Results.Ok(new
+    {
+      id = r.GetGuid(0),
+      tenantId = r.GetGuid(1),
+      name = r.GetString(2),
+      category = r.IsDBNull(3) ? null : r.GetString(3),
+      unitPriceMinor = Convert.ToInt64(r.GetValue(4)),
+      isActive = r.GetBoolean(5)
+    });
+  }
 });
 
 app.MapPost("/api/tenants/{tenantId:guid}/wrap-up", async (

@@ -6,6 +6,12 @@ namespace TokenFlow.Api.Store;
 
 public interface ITokenStore
 {
+
+  Task<CatalogItemDto?> UpdateCatalogItemAsync(
+    Guid tenantId,
+    Guid itemId,
+    UpdateCatalogItemRequest req,
+    CancellationToken ct = default);
   Task<EnrollTenantResponse> EnrollTenantAsync(EnrollTenantRequest req, CancellationToken ct = default);
   Task<SubscriptionDto?> GetSubscriptionAsync(Guid tenantId, CancellationToken ct = default);
   Task<QueueRecord?> GetQueueAsync(Guid tenantId, Guid queueId, CancellationToken ct = default);
@@ -34,4 +40,5 @@ public interface ITokenStore
       Guid tenantId,
       string serviceDate,
       CancellationToken ct = default);
+
 }

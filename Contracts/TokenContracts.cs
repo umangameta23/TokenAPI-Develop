@@ -23,7 +23,7 @@ public sealed record TokenItemInput(
 public sealed record CreateTokenRequest(
     Guid TenantId,
     Guid? StationId,
-    string? CustomerName,
+    string CustomerName,
     string? CustomerPhoneE164,
     Dictionary<string, object?>? Metadata,
     IReadOnlyList<TokenItemInput>? Items
@@ -128,6 +128,22 @@ public static class PlanCatalog
         _ => (1, false, false)
     };
 }
+
+public record UpdateTenantRequest(
+    string Name,
+    string? BillingName = null,
+    string? City = null,
+    string? PostalCode = null,
+    string? HandoffTarget = null,
+    string? AdminUsername = null,
+    string? AdminEmail = null,
+    string? AdminMobile = null);
+
+public record UpdateCatalogItemRequest(
+    string Name,
+    string? Category = null,
+    long UnitPriceMinor = 0,
+    bool? IsActive = null);
 
 public sealed record SetTokenPaymentRequest(bool IsPaid);
 public sealed record ResetTokenSequenceRequest(string? ServiceDate);
